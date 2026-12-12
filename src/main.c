@@ -6,10 +6,12 @@
 #include <pspdebug.h>
 #include <pspdisplay.h>
 #include <pspctrl.h>
+#include <psputility.h>
+#include <psputility_modules.h>
 
 #include "ir/sircs.h"
 
-PSP_MODULE_INFO("BeamPSP", PSP_MODULE_USER, 0, 2);
+PSP_MODULE_INFO("BeamPSP", PSP_MODULE_USER, 0, 3);
 PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU);
 
 #define printf pspDebugScreenPrintf
@@ -77,6 +79,7 @@ typedef struct {
     int repeat;
     int sends;
     int last_result;
+    int irda_load;
 } AppState;
 
 static void load_preset(AppState *s, int index)
@@ -123,8 +126,10 @@ static void draw(const AppState *s)
     int values[FIELD_COUNT] = { s->bits, s->device, s->command, s->repeat };
 
     pspDebugScreenClear();
-    printf("BeamPSP v0.2 - SIRCS test\n");
+    printf("BeamPSP v0.3 - SIRCS test\n");
     printf("-------------------------\n\n");
+    printf("IrDA module: 0x%08X%s\n\n", (unsigned int)s->irda_load,
+           s->irda_load >= 0 ? " (loaded)" : " (FAILED)");
     printf("Preset [%2d/%d]: %s\n\n", s->preset + 1, PRESET_COUNT, presets[s->preset].name);
 
     for (int i = 0; i < FIELD_COUNT; i++) {
@@ -136,7 +141,7 @@ static void draw(const AppState *s)
     if (s->sends == 0)
         printf("-\n");
     else
-        printf("#%d, result %d%s\n", s->sends, s->last_result,
+        printf("#%d, result 0x%08X%s\n", s->sends, (unsigned int)s->last_result,
                s->last_result < 0 ? " (ERROR)" : " (OK)");
 
     printf("\nControls:\n");
@@ -157,6 +162,11 @@ int main(void)
     AppState s = { 0 };
     s.repeat = 5;
     load_preset(&s, 0);
+
+    /* sceSircs* lives in the IrDA driver, which games don't get by default. */
+    s.irda_load = sceUtilityLoadModule(PSP_MODULE_IRDA);
+    if ((unsigned int)s.irda_load == SCE_ERROR_MODULE_ALREADY_LOADED)
+        s.irda_load = 0;
 
     SceCtrlData pad;
     unsigned int old_buttons = 0;
@@ -190,6 +200,8 @@ int main(void)
         sceDisplayWaitVblankStart();
     }
 
+    if (s.irda_load >= 0)
+        sceUtilityUnloadModule(PSP_MODULE_IRDA);
     sceKernelExitGame();
     return 0;
 }

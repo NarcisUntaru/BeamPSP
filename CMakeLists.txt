@@ -17,6 +17,7 @@ target_link_libraries(BeamPSP PRIVATE
     pspge
     pspctrl
     pspsircs
+    psputility
 )
 
 # Generate EBOOT.PBP (PARAM.SFO + stripped binary)
