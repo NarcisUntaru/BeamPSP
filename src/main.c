@@ -6,12 +6,11 @@
 #include <pspdebug.h>
 #include <pspdisplay.h>
 #include <pspctrl.h>
-#include <psputility.h>
-#include <psputility_modules.h>
 
 #include "ir/sircs.h"
+#include "util/log.h"
 
-PSP_MODULE_INFO("BeamPSP", PSP_MODULE_USER, 0, 3);
+PSP_MODULE_INFO("BeamPSP", PSP_MODULE_USER, 0, 4);
 PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU);
 
 #define printf pspDebugScreenPrintf
@@ -79,7 +78,6 @@ typedef struct {
     int repeat;
     int sends;
     int last_result;
-    int irda_load;
 } AppState;
 
 static void load_preset(AppState *s, int index)
@@ -126,10 +124,10 @@ static void draw(const AppState *s)
     int values[FIELD_COUNT] = { s->bits, s->device, s->command, s->repeat };
 
     pspDebugScreenClear();
-    printf("BeamPSP v0.3 - SIRCS test\n");
+    printf("BeamPSP v0.4 - SIRCS test\n");
     printf("-------------------------\n\n");
-    printf("IrDA module: 0x%08X%s\n\n", (unsigned int)s->irda_load,
-           s->irda_load >= 0 ? " (loaded)" : " (FAILED)");
+    printf("SIRCS path: %s\n", sircs_path_name(sircs_path()));
+    printf("Log: %s\n\n", LOG_PATH);
     printf("Preset [%2d/%d]: %s\n\n", s->preset + 1, PRESET_COUNT, presets[s->preset].name);
 
     for (int i = 0; i < FIELD_COUNT; i++) {
@@ -163,10 +161,9 @@ int main(void)
     s.repeat = 5;
     load_preset(&s, 0);
 
-    /* sceSircs* lives in the IrDA driver, which games don't get by default. */
-    s.irda_load = sceUtilityLoadModule(PSP_MODULE_IRDA);
-    if ((unsigned int)s.irda_load == SCE_ERROR_MODULE_ALREADY_LOADED)
-        s.irda_load = 0;
+    log_reset();
+    log_printf("BeamPSP v0.4 started");
+    sircs_init();
 
     SceCtrlData pad;
     unsigned int old_buttons = 0;
@@ -200,8 +197,7 @@ int main(void)
         sceDisplayWaitVblankStart();
     }
 
-    if (s.irda_load >= 0)
-        sceUtilityUnloadModule(PSP_MODULE_IRDA);
+    sircs_shutdown();
     sceKernelExitGame();
     return 0;
 }

@@ -8,6 +8,22 @@ enum {
     SIRCS_20_BIT = 20  /* 7-bit command, 13-bit device */
 };
 
+/* How sceSircsSend gets called. */
+typedef enum {
+    SIRCS_PATH_NONE,   /* nothing worked */
+    SIRCS_PATH_USER,   /* plain user-mode import */
+    SIRCS_PATH_KERNEL  /* kernel address resolved via ARK, called via kubridge */
+} SircsPath;
+
+/*
+ * Load the IrDA driver and figure out a working way to call sceSircsSend.
+ * Writes diagnostics to the log. Returns the chosen path.
+ */
+SircsPath sircs_init(void);
+void sircs_shutdown(void);
+SircsPath sircs_path(void);
+const char *sircs_path_name(SircsPath p);
+
 /* Max device value for a given frame size. */
 int sircs_max_device(int bits);
 

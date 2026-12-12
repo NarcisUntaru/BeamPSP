@@ -7,6 +7,7 @@ set(CMAKE_C_STANDARD 11)
 add_executable(BeamPSP
     src/main.c
     src/ir/sircs.c
+    src/util/log.c
 )
 
 target_compile_options(BeamPSP PRIVATE -Wall -Wextra -O2)
@@ -17,6 +18,10 @@ target_link_libraries(BeamPSP PRIVATE
     pspge
     pspctrl
     pspsircs
+    pspkubridge
+    pspsystemctrl_user
+    # Keep psputility last: libc pulls in more sceUtility stubs and they
+    # must stay contiguous or psp-fixup-imports fails.
     psputility
 )
 
