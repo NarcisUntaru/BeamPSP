@@ -29,7 +29,7 @@ int irda_set_baud(int baud);
 int irda_set_custom_baud(int baud);
 
 /*
- * IR pulse width presets (see irda.c). Index 0 is the firmware default.
+ * IR pulse width presets (see irda.c). The default is 8 us.
  * irda_set_pulse applies immediately if the port is tuned.
  */
 int irda_pulse_count(void);

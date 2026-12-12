@@ -21,7 +21,12 @@
 static SceUID g_fd = -1;
 static int g_module_loaded = 0;
 static int g_tx_capacity = 0;
-static int g_pulse = 0; /* index into k_pulses */
+/*
+ * Default: 8 us (~30% duty at 38 kHz, like a normal remote). Measured on a
+ * Samsung TV: 1.6 us -> 1-1.5 m, 6 us -> 3 m, 8 us -> 4 m, 10-13 us -> 4 m.
+ */
+#define DEFAULT_PULSE 4
+static int g_pulse = DEFAULT_PULSE; /* index into k_pulses */
 static int g_baud = 0;  /* custom baud currently set, 0 = none */
 
 
@@ -84,7 +89,7 @@ static const PulsePreset k_pulses[] = {
     { "3/16 bit (normal)", 0, 13  },
     { "4 us",              1, 32  },
     { "6 us",              1, 48  },
-    { "8 us",              1, 64  },
+    { "8 us (default)",    1, 64  },
     { "10 us",             1, 80  },
     { "13 us",             1, 104 },
 };
