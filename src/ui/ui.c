@@ -1,0 +1,252 @@
+#include "ui.h"
+#include "../ir/sender.h"
+#include "../util/log.h"
+#include "../version.h"
+
+#include <pspctrl.h>
+#include <pspdebug.h>
+#include <pspdisplay.h>
+#include <stdio.h>
+#include <string.h>
+
+#define printf pspDebugScreenPrintf
+
+/* Debug screen colors (0xAABBGGRR). */
+#define COLOR_TEXT     0xFFFFFFFF
+#define COLOR_TITLE    0xFFFFCC00
+#define COLOR_DIM      0xFF909090
+#define COLOR_SELECTED 0xFF00FFFF
+#define COLOR_OK       0xFF00FF00
+#define COLOR_ERROR    0xFF4040FF
+
+#define LIST_ROWS      20  /* visible list lines */
+#define REPEAT_DELAY   18  /* frames before a held D-pad repeats */
+#define REPEAT_RATE    4   /* frames between repeats */
+
+typedef enum { SCREEN_REMOTES, SCREEN_BUTTONS } Screen;
+
+typedef struct {
+    Screen screen;
+    int remote_sel, remote_top;
+    int button_sel, button_top;
+    Remote remote;            /* currently opened remote */
+    char status[96];
+    unsigned int status_color;
+} UiState;
+
+typedef struct {
+    unsigned int old;
+    int held_frames;
+} Input;
+
+/* Pressed this frame, plus auto-repeat for UP/DOWN while held. */
+static unsigned int read_input(Input *in)
+{
+    SceCtrlData pad;
+    sceCtrlReadBufferPositive(&pad, 1);
+    unsigned int pressed = pad.Buttons & ~in->old;
+    unsigned int nav = pad.Buttons & (PSP_CTRL_UP | PSP_CTRL_DOWN);
+
+    if (nav && nav == (in->old & (PSP_CTRL_UP | PSP_CTRL_DOWN))) {
+        in->held_frames++;
+        if (in->held_frames > REPEAT_DELAY && (in->held_frames - REPEAT_DELAY) % REPEAT_RATE == 0)
+            pressed |= nav;
+    } else {
+        in->held_frames = 0;
+    }
+    in->old = pad.Buttons;
+    return pressed;
+}
+
+static void set_status(UiState *s, unsigned int color, const char *text)
+{
+    snprintf(s->status, sizeof(s->status), "%s", text);
+    s->status_color = color;
+}
+
+/* Keep `sel` in [0, count) and the scroll window around it. */
+static void move_selection(int *sel, int *top, int count, int delta)
+{
+    if (count <= 0) {
+        *sel = *top = 0;
+        return;
+    }
+    *sel += delta;
+    if (*sel < 0)
+        *sel = 0;
+    if (*sel >= count)
+        *sel = count - 1;
+    if (*sel < *top)
+        *top = *sel;
+    if (*sel >= *top + LIST_ROWS)
+        *top = *sel - LIST_ROWS + 1;
+}
+
+static void draw_header(const char *subtitle)
+{
+    pspDebugScreenClear();
+    pspDebugScreenSetTextColor(COLOR_TITLE);
+    printf("BeamPSP " BEAMPSP_VERSION "  -  %s\n", subtitle);
+    printf("----------------------------------------------------------\n");
+    pspDebugScreenSetTextColor(COLOR_TEXT);
+}
+
+static void draw_footer(const UiState *s, const char *controls)
+{
+    pspDebugScreenSetXY(0, 30);
+    pspDebugScreenSetTextColor(s->status_color);
+    printf("%s\n", s->status);
+    pspDebugScreenSetXY(0, 32);
+    pspDebugScreenSetTextColor(COLOR_DIM);
+    printf("%s", controls);
+    pspDebugScreenSetTextColor(COLOR_TEXT);
+}
+
+static void draw_remotes(const UiState *s, const Library *lib)
+{
+    draw_header("Remotes");
+
+    if (lib->count == 0) {
+        pspDebugScreenSetTextColor(COLOR_ERROR);
+        printf("\nNo remotes found.\n\n");
+        pspDebugScreenSetTextColor(COLOR_TEXT);
+        printf("Put remote files (*.txt) in:\n  %s\n", lib->dir);
+        draw_footer(s, "START exit");
+        return;
+    }
+
+    for (int i = s->remote_top; i < lib->count && i < s->remote_top + LIST_ROWS; i++) {
+        const LibraryEntry *e = &lib->entries[i];
+        int sel = i == s->remote_sel;
+        pspDebugScreenSetTextColor(sel ? COLOR_SELECTED : COLOR_TEXT);
+        printf("%c %-31s %3d buttons", sel ? '>' : ' ', e->name, e->buttons);
+        if (e->errors) {
+            pspDebugScreenSetTextColor(COLOR_ERROR);
+            printf("  [!]");
+        }
+        printf("\n");
+    }
+
+    const LibraryEntry *e = &lib->entries[s->remote_sel];
+    pspDebugScreenSetXY(0, 3 + LIST_ROWS + 1);
+    pspDebugScreenSetTextColor(COLOR_DIM);
+    printf("File: %s\n", e->file);
+    if (e->errors) {
+        pspDebugScreenSetTextColor(COLOR_ERROR);
+        printf("Line %d: %.48s\n", e->first_error.line, e->first_error.message);
+        if (e->errors > 1)
+            printf("(+%d more, see log.txt)\n", e->errors - 1);
+    }
+    draw_footer(s, "CROSS open   UP/DOWN select   START exit");
+}
+
+static void draw_buttons(const UiState *s)
+{
+    const Remote *r = &s->remote;
+    draw_header(r->name);
+
+    for (int i = s->button_top; i < r->button_count && i < s->button_top + LIST_ROWS; i++) {
+        const RemoteButton *b = &r->buttons[i];
+        const IrProtocolInfo *info = ir_protocol_info(b->protocol);
+        int sel = i == s->button_sel;
+        int ok = info->implemented;
+
+        pspDebugScreenSetTextColor(sel ? COLOR_SELECTED : (ok ? COLOR_TEXT : COLOR_DIM));
+        printf("%c %-24s", sel ? '>' : ' ', b->name);
+        pspDebugScreenSetTextColor(COLOR_DIM);
+        if (b->protocol == PROTO_RAW)
+            printf(" raw %d durations", b->raw_count);
+        else
+            printf(" %-9s 0x%02X 0x%02X", info->name, b->address, b->command);
+        if (!ok)
+            printf("  (not yet)");
+        printf("\n");
+    }
+
+    pspDebugScreenSetXY(0, 3 + LIST_ROWS + 1);
+    pspDebugScreenSetTextColor(COLOR_DIM);
+    printf("%d buttons", r->button_count);
+    if (r->button_count > LIST_ROWS)
+        printf("  (%d-%d shown)", s->button_top + 1,
+               s->button_top + LIST_ROWS < r->button_count ? s->button_top + LIST_ROWS : r->button_count);
+    printf("\n");
+    if (r->error_count) {
+        pspDebugScreenSetTextColor(COLOR_ERROR);
+        printf("%d line(s) skipped, see log.txt\n", r->error_count);
+    }
+    draw_footer(s, "CROSS send   CIRCLE back   LEFT/RIGHT page");
+}
+
+static void open_remote(UiState *s, const Library *lib)
+{
+    library_load(lib, s->remote_sel, &s->remote);
+    s->screen = SCREEN_BUTTONS;
+    s->button_sel = s->button_top = 0;
+    set_status(s, COLOR_DIM, "Point the PSP's IR port at the device.");
+    log_printf("open remote '%s' (%s)", s->remote.name, lib->entries[s->remote_sel].file);
+}
+
+static void send_selected(UiState *s)
+{
+    const RemoteButton *b = &s->remote.buttons[s->button_sel];
+    char msg[96];
+
+    pspDebugScreenSetXY(0, 30);
+    pspDebugScreenSetTextColor(COLOR_SELECTED);
+    printf("Sending '%s'...%30s", b->name, "");
+
+    IrSendInfo info;
+    int ret = ir_send_button(&s->remote, b, &info);
+    if (ret == IR_SEND_OK) {
+        snprintf(msg, sizeof(msg), "Sent '%s'  (%d frames, %d kHz, %u ms)",
+                 b->name, info.frames, info.carrier_hz / 1000, info.ms);
+        set_status(s, COLOR_OK, msg);
+    } else {
+        snprintf(msg, sizeof(msg), "'%s': %s", b->name, ir_send_error_text(ret));
+        set_status(s, COLOR_ERROR, msg);
+        log_printf("send '%s' failed: %s (io %d)", b->name, ir_send_error_text(ret), info.io_result);
+    }
+}
+
+void ui_run(Library *lib, volatile int *running)
+{
+    static UiState s;
+    Input in;
+    memset(&s, 0, sizeof(s));
+    memset(&in, 0, sizeof(in));
+    set_status(&s, COLOR_DIM, lib->count ? "Pick a remote." : "");
+
+    int dirty = 1;
+    while (*running) {
+        unsigned int pressed = read_input(&in);
+
+        if (s.screen == SCREEN_REMOTES) {
+            if (pressed & PSP_CTRL_START)
+                break;
+            if (pressed & PSP_CTRL_UP)    { move_selection(&s.remote_sel, &s.remote_top, lib->count, -1); dirty = 1; }
+            if (pressed & PSP_CTRL_DOWN)  { move_selection(&s.remote_sel, &s.remote_top, lib->count, 1); dirty = 1; }
+            if ((pressed & PSP_CTRL_CROSS) && lib->count > 0) { open_remote(&s, lib); dirty = 1; }
+        } else {
+            int n = s.remote.button_count;
+            if (pressed & PSP_CTRL_CIRCLE) {
+                s.screen = SCREEN_REMOTES;
+                set_status(&s, COLOR_DIM, "Pick a remote.");
+                dirty = 1;
+            }
+            if (pressed & PSP_CTRL_UP)    { move_selection(&s.button_sel, &s.button_top, n, -1); dirty = 1; }
+            if (pressed & PSP_CTRL_DOWN)  { move_selection(&s.button_sel, &s.button_top, n, 1); dirty = 1; }
+            if (pressed & PSP_CTRL_LEFT)  { move_selection(&s.button_sel, &s.button_top, n, -LIST_ROWS); dirty = 1; }
+            if (pressed & PSP_CTRL_RIGHT) { move_selection(&s.button_sel, &s.button_top, n, LIST_ROWS); dirty = 1; }
+            if ((pressed & PSP_CTRL_CROSS) && n > 0) { send_selected(&s); dirty = 1; }
+        }
+
+        if (dirty) {
+            if (s.screen == SCREEN_REMOTES)
+                draw_remotes(&s, lib);
+            else
+                draw_buttons(&s);
+            dirty = 0;
+        }
+        sceDisplayWaitVblankStart();
+    }
+}

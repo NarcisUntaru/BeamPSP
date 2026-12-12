@@ -1,0 +1,27 @@
+#ifndef BEAMPSP_IR_SENDER_H
+#define BEAMPSP_IR_SENDER_H
+
+#include "../storage/remote.h"
+
+/* High level: encode a remote button and send it through irda0:. */
+
+#define IR_SEND_OK           0
+#define IR_SEND_UNSUPPORTED -1  /* protocol has no encoder yet */
+#define IR_SEND_NOT_OPEN    -2  /* irda0: is not open */
+#define IR_SEND_TOO_LONG    -3  /* signal does not fit the TX buffer */
+#define IR_SEND_IO_ERROR    -4  /* write to irda0: failed */
+
+typedef struct {
+    int carrier_hz;
+    int frames;
+    int bytes;
+    unsigned int ms;   /* wall time of the whole send */
+    int io_result;     /* raw irda_write_all result */
+} IrSendInfo;
+
+int ir_send_button(const Remote *r, const RemoteButton *b, IrSendInfo *info);
+
+/* Short English description of an IR_SEND_* code. */
+const char *ir_send_error_text(int code);
+
+#endif

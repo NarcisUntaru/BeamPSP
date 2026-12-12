@@ -22,7 +22,25 @@ if [ -f "$DEST/log.txt" ]; then
     cat build/last_log.txt
     echo "----------------------------------------------"
 fi
-cp build/EBOOT.PBP "$DEST/EBOOT.PBP"
+cp -X build/EBOOT.PBP "$DEST/EBOOT.PBP"
+
+# Remote files from the repo. Same-name files on the card are overwritten;
+# other files on the card (the user's own remotes) are left alone.
+mkdir -p "$DEST/remotes"
+cp -X remotes/*.txt "$DEST/remotes/"
+echo "Copied remotes: $(cd remotes && ls *.txt | tr '\n' ' ')"
+
+# Test remotes with deliberate errors, only on request.
+for f in tests/fixtures/*.txt; do
+    name="$(basename "$f")"
+    if [ "${DEPLOY_TEST_REMOTES:-0}" = "1" ]; then
+        cp -X "$f" "$DEST/remotes/$name"
+        echo "Copied test remote: $name"
+    else
+        rm -f "$DEST/remotes/$name"
+    fi
+done
+
 # Remove macOS metadata files the PSP doesn't need.
 find "$DEST" -name '._*' -delete 2>/dev/null || true
 sync
