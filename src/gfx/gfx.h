@@ -57,6 +57,9 @@ float gfx_text_width(GfxFont font, float size, const char *text);
 void gfx_text_fit(GfxFont font, float x, float y, float size, unsigned int color,
                   float max_w, const char *text);
 
+/* Save the frame currently on screen as a 24-bit BMP. Returns 0 or < 0. */
+int gfx_screenshot(const char *path);
+
 /* A PSP button icon centred in a box of h x h pixels at (x, y). Returns its width. */
 int gfx_icon(GfxIcon icon, int x, int y, int h);
 

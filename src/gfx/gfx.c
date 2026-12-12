@@ -16,13 +16,14 @@
 static unsigned int __attribute__((aligned(16))) g_list[256 * 1024 / 4];
 static intraFont *g_fonts[FONT_COUNT];
 static int g_ready = 0;
+static unsigned int g_front = FRAME_SIZE; /* VRAM offset of the buffer on screen */
 
 typedef struct {
     unsigned int color;
-    short x, y, z;
+    float x, y, z;
 } Vertex;
 
-#define VERTEX_FORMAT (GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D)
+#define VERTEX_FORMAT (GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D)
 
 static const char *const k_font_files[FONT_COUNT][2] = {
     { "flash0:/font/ltn0.pgf", "flash0:/font/ltn8.pgf" },   /* sans regular */
@@ -37,6 +38,7 @@ int gfx_init(void)
     sceGuDispBuffer(GFX_WIDTH, GFX_HEIGHT, (void *)FRAME_SIZE, BUF_WIDTH);
     sceGuOffset(2048 - GFX_WIDTH / 2, 2048 - GFX_HEIGHT / 2);
     sceGuViewport(2048, 2048, GFX_WIDTH, GFX_HEIGHT);
+    sceGuDepthRange(65535, 0);
     sceGuScissor(0, 0, GFX_WIDTH, GFX_HEIGHT);
     sceGuEnable(GU_SCISSOR_TEST);
     sceGuDisable(GU_DEPTH_TEST);
@@ -52,8 +54,15 @@ int gfx_init(void)
     intraFontInit();
     int ret = 0;
     for (int f = 0; f < FONT_COUNT; f++) {
-        for (int k = 0; k < 2 && !g_fonts[f]; k++)
+        for (int k = 0; k < 2 && !g_fonts[f]; k++) {
             g_fonts[f] = intraFontLoad(k_font_files[f][k], INTRAFONT_CACHE_ASCII);
+            if (!g_fonts[f]) {
+                SceUID fd = sceIoOpen(k_font_files[f][k], PSP_O_RDONLY, 0);
+                log_printf("intraFontLoad(%s) failed, sceIoOpen 0x%08X", k_font_files[f][k], fd);
+                if (fd >= 0)
+                    sceIoClose(fd);
+            }
+        }
         log_printf("font %d: %s", f, g_fonts[f] ? "loaded" : "MISSING");
         if (!g_fonts[f])
             ret = -1;
@@ -96,6 +105,50 @@ void gfx_present(void)
 {
     sceDisplayWaitVblankStart();
     sceGuSwapBuffers();
+    g_front = g_front ? 0 : FRAME_SIZE;
+}
+
+static void put_le(unsigned char *p, unsigned int v, int bytes)
+{
+    for (int i = 0; i < bytes; i++)
+        p[i] = (unsigned char)(v >> (8 * i));
+}
+
+int gfx_screenshot(const char *path)
+{
+    static unsigned char row[GFX_WIDTH * 3];
+    unsigned char hdr[54];
+    int size = GFX_WIDTH * GFX_HEIGHT * 3;
+
+    memset(hdr, 0, sizeof(hdr));
+    hdr[0] = 'B';
+    hdr[1] = 'M';
+    put_le(hdr + 2, 54 + size, 4);
+    put_le(hdr + 10, 54, 4);
+    put_le(hdr + 14, 40, 4);
+    put_le(hdr + 18, GFX_WIDTH, 4);
+    put_le(hdr + 22, GFX_HEIGHT, 4);
+    put_le(hdr + 26, 1, 2);
+    put_le(hdr + 28, 24, 2);
+    put_le(hdr + 34, size, 4);
+
+    SceUID fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+    if (fd < 0)
+        return fd;
+    sceIoWrite(fd, hdr, sizeof(hdr));
+    /* Uncached VRAM view; BMP rows go bottom-up, pixels as B, G, R. */
+    const volatile unsigned int *vram = (const volatile unsigned int *)(0x44000000 + g_front);
+    for (int y = GFX_HEIGHT - 1; y >= 0; y--) {
+        for (int x = 0; x < GFX_WIDTH; x++) {
+            unsigned int c = vram[y * BUF_WIDTH + x];
+            row[x * 3 + 0] = (unsigned char)(c >> 16);
+            row[x * 3 + 1] = (unsigned char)(c >> 8);
+            row[x * 3 + 2] = (unsigned char)c;
+        }
+        sceIoWrite(fd, row, sizeof(row));
+    }
+    sceIoClose(fd);
+    return 0;
 }
 
 void gfx_end(void)
@@ -109,8 +162,8 @@ void gfx_rect(int x, int y, int w, int h, unsigned int color)
     if (w <= 0 || h <= 0)
         return;
     Vertex *v = sceGuGetMemory(2 * sizeof(Vertex));
-    v[0].color = color; v[0].x = (short)x;       v[0].y = (short)y;       v[0].z = 0;
-    v[1].color = color; v[1].x = (short)(x + w); v[1].y = (short)(y + h); v[1].z = 0;
+    v[0].color = color; v[0].x = (float)x;       v[0].y = (float)y;       v[0].z = 0;
+    v[1].color = color; v[1].x = (float)(x + w); v[1].y = (float)(y + h); v[1].z = 0;
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDrawArray(GU_SPRITES, VERTEX_FORMAT, 2, 0, v);
 }
@@ -118,8 +171,8 @@ void gfx_rect(int x, int y, int w, int h, unsigned int color)
 void gfx_line(float x0, float y0, float x1, float y1, unsigned int color)
 {
     Vertex *v = sceGuGetMemory(2 * sizeof(Vertex));
-    v[0].color = color; v[0].x = (short)lroundf(x0); v[0].y = (short)lroundf(y0); v[0].z = 0;
-    v[1].color = color; v[1].x = (short)lroundf(x1); v[1].y = (short)lroundf(y1); v[1].z = 0;
+    v[0].color = color; v[0].x = x0; v[0].y = y0; v[0].z = 0;
+    v[1].color = color; v[1].x = x1; v[1].y = y1; v[1].z = 0;
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDrawArray(GU_LINES, VERTEX_FORMAT, 2, 0, v);
 }
@@ -153,6 +206,8 @@ float gfx_text(GfxFont font, float x, float y, float size, unsigned int color,
         return x;
     sceGuEnable(GU_TEXTURE_2D);
     float end = intraFontPrint(f, x, y, text);
+    /* intraFont turns the depth test back on after drawing; we have no depth buffer. */
+    sceGuDisable(GU_DEPTH_TEST);
     sceGuDisable(GU_TEXTURE_2D);
     return end;
 }

@@ -45,6 +45,13 @@ target_link_libraries(BeamPSP PRIVATE
     psputility
 )
 
+# Preview build for PPSSPP (tools/preview.sh): scripted key presses and
+# screenshots of every screen. Never deploy it to the real PSP.
+option(BEAMPSP_PREVIEW "Build the UI preview driver" OFF)
+if(BEAMPSP_PREVIEW)
+    target_compile_definitions(BeamPSP PRIVATE BEAMPSP_PREVIEW=1)
+endif()
+
 # Generate EBOOT.PBP (PARAM.SFO + stripped binary)
 create_pbp_file(
     TARGET BeamPSP

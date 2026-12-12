@@ -45,6 +45,95 @@ typedef struct {
     const char *label;
 } Hint;
 
+/* ---- preview driver (PPSSPP only, see tools/preview.sh) ---------------- */
+
+#ifdef BEAMPSP_PREVIEW
+#include "../ir/encoders/samsung.h"
+
+typedef struct {
+    unsigned int buttons;  /* pressed for one frame */
+    int frames;            /* frames to wait afterwards */
+    const char *shot;      /* screenshot taken after the wait, or NULL */
+} PreviewStep;
+
+static const PreviewStep k_preview[] = {
+    { 0,                  20, "01_remotes" },
+    { PSP_CTRL_DOWN,       3, NULL },
+    { PSP_CTRL_DOWN,       3, NULL },
+    { PSP_CTRL_DOWN,       6, "02_remotes_selected" },
+    { PSP_CTRL_CROSS,      6, "03_buttons" },
+    { PSP_CTRL_RIGHT,      3, NULL },
+    { PSP_CTRL_DOWN,       6, "04_buttons_scrolled" },
+    { PSP_CTRL_SELECT,     6, "05_pulse" },
+    { PSP_CTRL_CROSS,     10, "06_send_error" },
+    { PSP_CTRL_CIRCLE,     3, NULL },
+    { PSP_CTRL_DOWN,       3, NULL },
+    { PSP_CTRL_DOWN,       6, "07_remote_with_errors" },
+    { PSP_CTRL_TRIANGLE,   6, "08_learn" },
+    { PSP_CTRL_CROSS,     10, "10_learn_result" },  /* 09 is the capture overlay */
+    { PSP_CTRL_SELECT,     6, NULL },
+    { PSP_CTRL_SQUARE,     6, "11_learn_settings" },
+};
+#define PREVIEW_STEPS ((int)(sizeof(k_preview) / sizeof(k_preview[0])))
+
+static struct {
+    int step, wait, pressed;
+    int done;
+} g_pv;
+
+/* Buttons to fake this frame. */
+static unsigned int preview_buttons(void)
+{
+    if (g_pv.done || g_pv.step >= PREVIEW_STEPS)
+        return 0;
+    if (!g_pv.pressed) {
+        g_pv.pressed = 1;
+        g_pv.wait = k_preview[g_pv.step].frames;
+        return k_preview[g_pv.step].buttons;
+    }
+    return 0;
+}
+
+static void preview_shot(const char *name)
+{
+    char path[96];
+    snprintf(path, sizeof(path), LEARN_DIR "/preview_%s.bmp", name);
+    log_printf("preview shot %s: %d", path, gfx_screenshot(path));
+}
+
+/* After a frame was shown: count down, screenshot, next step. */
+static void preview_after_frame(volatile int *running)
+{
+    if (g_pv.done || !g_pv.pressed || --g_pv.wait > 0)
+        return;
+    if (k_preview[g_pv.step].shot)
+        preview_shot(k_preview[g_pv.step].shot);
+    g_pv.pressed = 0;
+    if (++g_pv.step >= PREVIEW_STEPS) {
+        g_pv.done = 1;
+        log_printf("preview done");
+        *running = 0;
+    }
+}
+
+/* PPSSPP has no IR port: fake a decoded Samsung capture. */
+static void preview_fake_capture(IrRxCapture *c)
+{
+    c->result = 0;
+    c->count = 2412;
+    c->bursts = 68;
+    c->polls = 123456;
+    c->timer_us = c->systime_us = 3000000;
+    samsung_encode(&c->timing, 0x07, 0x02);
+    for (int i = 0; i < c->timing.count; i++)
+        c->timing.us[i] += (i % 2 == 0 ? 37 : -41) + (i * 7) % 23;
+    c->decoded.protocol = PROTO_SAMSUNG32;
+    c->decoded.address = 0x07;
+    c->decoded.command = 0x02;
+    c->carrier_hz = 37900;
+}
+#endif
+
 /* ---- input ------------------------------------------------------------ */
 
 /* Pressed this frame, plus auto-repeat for UP/DOWN while held. */
@@ -52,6 +141,9 @@ static unsigned int read_input(Input *in)
 {
     SceCtrlData pad;
     sceCtrlPeekBufferPositive(&pad, 1);
+#ifdef BEAMPSP_PREVIEW
+    pad.Buttons |= preview_buttons();
+#endif
     unsigned int pressed = pad.Buttons & ~in->old;
     unsigned int nav = pad.Buttons & (PSP_CTRL_UP | PSP_CTRL_DOWN);
 
@@ -221,16 +313,23 @@ static void draw_buttons(const UiState *s)
         const IrProtocolInfo *info = ir_protocol_info(b->protocol);
         int sel = i == s->button_sel;
         int y = draw_row(i - s->button_top, sel);
-        char code[48];
-        if (b->protocol == PROTO_RAW)
-            snprintf(code, sizeof(code), "raw  %d", b->raw_count);
-        else
-            snprintf(code, sizeof(code), "%s  %02X  %02X", info->name, b->address, b->command);
-        float cw = gfx_text_width(FONT_REGULAR, 0.55f, code);
-        gfx_text(FONT_REGULAR, LIST_RIGHT, y + 13, 0.55f, info->implemented ? C_DIM : C_ERROR,
-                 ALIGN_RIGHT, code);
+        unsigned int code_color = info->implemented ? C_DIM : C_ERROR;
+        float code_w;
+        if (b->protocol == PROTO_RAW) {
+            char code[32];
+            snprintf(code, sizeof(code), "raw, %d durations", b->raw_count);
+            code_w = gfx_text_width(FONT_REGULAR, 0.55f, code);
+            gfx_text(FONT_REGULAR, LIST_RIGHT, y + 13, 0.55f, code_color, ALIGN_RIGHT, code);
+        } else {
+            /* Fixed columns: protocol | address | command. */
+            gfx_textf(FONT_REGULAR, LIST_RIGHT, y + 13, 0.55f, code_color, ALIGN_RIGHT, "%02X", b->command);
+            gfx_textf(FONT_REGULAR, LIST_RIGHT - 30, y + 13, 0.55f, code_color, ALIGN_RIGHT,
+                      b->address > 0xFF ? "%04X" : "%02X", b->address);
+            gfx_text(FONT_REGULAR, LIST_RIGHT - 66, y + 13, 0.55f, code_color, ALIGN_RIGHT, info->name);
+            code_w = 66 + gfx_text_width(FONT_REGULAR, 0.55f, info->name);
+        }
         gfx_text_fit(sel ? FONT_BOLD : FONT_REGULAR, 16, y + 13, 0.68f,
-                     sel ? C_TEXT : C_TEXT_SOFT, LIST_RIGHT - cw - 30, b->name);
+                     sel ? C_TEXT : C_TEXT_SOFT, LIST_RIGHT - code_w - 30, b->name);
     }
     if (r->button_count == 0)
         gfx_text(FONT_REGULAR, GFX_WIDTH / 2.0f, 100, 0.65f, C_DIM, ALIGN_CENTER, "This remote has no buttons.");
@@ -360,6 +459,9 @@ static void render_busy(UiState *s, const Library *lib, const char *title, const
     s->busy = title;
     set_status(s, C_DIM, line);
     render(s, lib);
+#ifdef BEAMPSP_PREVIEW
+    preview_shot("09_overlay");
+#endif
 }
 
 /* ---- actions ---------------------------------------------------------- */
@@ -370,6 +472,10 @@ static void learn_capture(UiState *s, const Library *lib)
 
     int baud = irrx_baud(s->learn_baud);
     int ret = irrx_capture((IrRxMode)s->learn_mode, baud, LEARN_DURATION_US, &s->capture);
+#ifdef BEAMPSP_PREVIEW
+    preview_fake_capture(&s->capture);
+    ret = 0;
+#endif
     s->learn_number++;
     s->busy = NULL;
 
@@ -532,5 +638,8 @@ void ui_run(Library *lib, volatile int *running)
         }
 
         render(&s, lib);
+#ifdef BEAMPSP_PREVIEW
+        preview_after_frame(running);
+#endif
     }
 }
