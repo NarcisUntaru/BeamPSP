@@ -9,6 +9,8 @@ add_executable(BeamPSP
     src/ir/irda.c
     src/ir/modulator.c
     src/ir/encoders/samsung.c
+    src/ir/protocol.c
+    src/storage/remote.c
     src/util/log.c
     src/diag/kmod.c
 )
