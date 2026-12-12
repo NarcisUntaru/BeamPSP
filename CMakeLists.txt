@@ -6,7 +6,7 @@ set(CMAKE_C_STANDARD 11)
 
 add_executable(BeamPSP
     src/main.c
-    src/ir/sircs.c
+    src/ir/irda.c
     src/util/log.c
     src/diag/kmod.c
 )
@@ -18,7 +18,6 @@ target_link_libraries(BeamPSP PRIVATE
     pspdisplay
     pspge
     pspctrl
-    pspsircs
     pspkubridge
     pspsystemctrl_user
     # Keep psputility last: libc pulls in more sceUtility stubs and they

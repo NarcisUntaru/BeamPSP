@@ -19,4 +19,10 @@ void kmod_log_dir(const char *path);
  */
 u32 kmod_find_export(u32 nid, const char *const *verbose_match, int verbose_count);
 
+/* Dump a module's text+data segment to a file. Returns bytes written or < 0. */
+int kmod_dump_module(const char *modname, const char *out_path);
+
+/* Log an IO driver's descriptor and function table (e.g. "irda"). */
+void kmod_log_driver(const char *drvname);
+
 #endif

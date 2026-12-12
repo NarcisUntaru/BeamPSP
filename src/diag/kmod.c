@@ -3,7 +3,9 @@
 
 #include <pspkernel.h>
 #include <psploadcore.h>
+#include <pspiofilemgr_kernel.h>
 #include <kubridge.h>
+#include <systemctrl.h>
 #include <ctype.h>
 #include <string.h>
 
@@ -121,4 +123,67 @@ u32 kmod_find_export(u32 nid, const char *const *verbose_match, int verbose_coun
         kuKernelMemcpy(modbuf, mod->next, 256);
     }
     return found;
+}
+
+int kmod_dump_module(const char *modname, const char *out_path)
+{
+    static u32 modbuf[128];
+    static u8 chunk[4096];
+    SceModule *mod = (SceModule *)modbuf;
+
+    int ret = kuKernelFindModuleByName((char *)modname, mod);
+    if (ret < 0) {
+        log_printf("dump %s: not found 0x%08X", modname, ret);
+        return ret;
+    }
+
+    u32 size = mod->text_size + mod->data_size;
+    log_printf("dump %s: text 0x%08X size 0x%X data 0x%X bss 0x%X -> %s",
+               modname, (unsigned int)mod->text_addr, (unsigned int)mod->text_size,
+               (unsigned int)mod->data_size, (unsigned int)mod->bss_size, out_path);
+
+    SceUID fd = sceIoOpen(out_path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+    if (fd < 0) {
+        log_printf("dump: open failed 0x%08X", fd);
+        return fd;
+    }
+
+    u32 done = 0;
+    while (done < size) {
+        u32 n = size - done > sizeof(chunk) ? sizeof(chunk) : size - done;
+        kuKernelMemcpy(chunk, (const void *)(mod->text_addr + done), n);
+        sceIoWrite(fd, chunk, n);
+        done += n;
+    }
+    sceIoClose(fd);
+    log_printf("dump: wrote %u bytes", (unsigned int)done);
+    return (int)done;
+}
+
+void kmod_log_driver(const char *drvname)
+{
+    PspIoDrv *drv_k = sctrlHENFindDriver(drvname);
+    log_printf("driver %s: 0x%08X", drvname, (unsigned int)drv_k);
+    if (drv_k == NULL)
+        return;
+
+    PspIoDrv drv;
+    kuKernelMemcpy(&drv, drv_k, sizeof(drv));
+    char name[32], desc[64];
+    read_kernel_string((u32)drv.name, name, sizeof(name));
+    read_kernel_string((u32)drv.name2, desc, sizeof(desc));
+    log_printf("  name '%s' type 0x%X size 0x%X desc '%s' funcs 0x%08X",
+               name, (unsigned int)drv.dev_type, (unsigned int)drv.size, desc,
+               (unsigned int)drv.funcs);
+
+    static const char *const fn[] = {
+        "IoInit", "IoExit", "IoOpen", "IoClose", "IoRead", "IoWrite", "IoLseek",
+        "IoIoctl", "IoRemove", "IoMkdir", "IoRmdir", "IoDopen", "IoDclose",
+        "IoDread", "IoGetstat", "IoChstat", "IoRename", "IoChdir", "IoMount",
+        "IoUmount", "IoDevctl", "IoUnk21",
+    };
+    u32 funcs[22];
+    kuKernelMemcpy(funcs, drv.funcs, sizeof(funcs));
+    for (int i = 0; i < 22; i++)
+        log_printf("  %-9s 0x%08X", fn[i], (unsigned int)funcs[i]);
 }
