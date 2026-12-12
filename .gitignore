@@ -1,0 +1,18 @@
+# Local docs / AI context
+CLAUDE.md
+HANDOVER.md
+.claude/
+
+# Build output
+build/
+*.o
+*.elf
+*.prx
+*.PBP
+*.SFO
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp

@@ -1,0 +1,25 @@
+cmake_minimum_required(VERSION 3.16)
+
+project(BeamPSP C)
+
+set(CMAKE_C_STANDARD 11)
+
+add_executable(BeamPSP
+    src/main.c
+)
+
+target_compile_options(BeamPSP PRIVATE -Wall -Wextra -O2)
+
+target_link_libraries(BeamPSP PRIVATE
+    pspdebug
+    pspdisplay
+    pspge
+    pspctrl
+)
+
+# Generate EBOOT.PBP (PARAM.SFO + stripped binary)
+create_pbp_file(
+    TARGET BeamPSP
+    TITLE "BeamPSP"
+    BUILD_PRX
+)
