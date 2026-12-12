@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "../ir/irda.h"
 #include "../ir/sender.h"
 #include "../util/log.h"
 #include "../version.h"
@@ -174,6 +175,9 @@ static void draw_buttons(const UiState *s)
         pspDebugScreenSetTextColor(COLOR_ERROR);
         printf("%d line(s) skipped, see log.txt\n", r->error_count);
     }
+    pspDebugScreenSetXY(0, 28);
+    pspDebugScreenSetTextColor(COLOR_TEXT);
+    printf("IR pulse: %s  (SELECT to change)", irda_pulse_name(irda_pulse()));
     draw_footer(s, "CROSS send (hold to repeat)  CIRCLE back  LEFT/RIGHT page");
 }
 
@@ -259,6 +263,18 @@ void ui_run(Library *lib, volatile int *running)
             if (pressed & PSP_CTRL_LEFT)  { move_selection(&s.button_sel, &s.button_top, n, -LIST_ROWS); dirty = 1; }
             if (pressed & PSP_CTRL_RIGHT) { move_selection(&s.button_sel, &s.button_top, n, LIST_ROWS); dirty = 1; }
             if ((pressed & PSP_CTRL_CROSS) && n > 0) { send_selected(&s, running); dirty = 1; }
+            if (pressed & PSP_CTRL_SELECT) {
+                int next = (irda_pulse() + 1) % irda_pulse_count();
+                char msg[64];
+                if (irda_set_pulse(next) == 0) {
+                    snprintf(msg, sizeof(msg), "IR pulse set to %s", irda_pulse_name(next));
+                    set_status(&s, COLOR_OK, msg);
+                } else {
+                    set_status(&s, COLOR_ERROR, "Could not change the IR pulse");
+                }
+                log_printf("pulse -> %s", irda_pulse_name(next));
+                dirty = 1;
+            }
         }
 
         if (dirty) {

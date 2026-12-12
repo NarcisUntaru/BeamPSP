@@ -14,11 +14,15 @@
 #define UART_FBRD    0x28  /* fractional baud divisor (1/64) */
 #define UART_LCR_H   0x2C  /* line control, rewrite to latch divisors */
 #define UART_CR      0x30  /* control: bit 0 = enable */
+#define UART_ILPR    0x20  /* IrDA low-power divisor */
+#define UART_CR_SIRLP 0x04 /* CR: IrDA SIR low-power mode */
 #define UART_CLOCK   24000000
 
 static SceUID g_fd = -1;
 static int g_module_loaded = 0;
 static int g_tx_capacity = 0;
+static int g_pulse = 0; /* index into k_pulses */
+static int g_baud = 0;  /* custom baud currently set, 0 = none */
 
 
 int irda_open(void)
@@ -45,6 +49,7 @@ void irda_close(void)
     if (g_fd >= 0)
         sceIoClose(g_fd);
     g_fd = -1;
+    g_baud = 0;
     if (g_module_loaded)
         sceUtilityUnloadModule(PSP_MODULE_IRDA);
     g_module_loaded = 0;
@@ -63,26 +68,75 @@ int irda_set_baud(int baud)
 }
 
 /*
- * Runs in kernel mode via kuKernelCall: reprogram the UART divisors.
- * Touches no globals (gp may differ); old CR/LCR_H go to out[0..1].
+ * IR pulse width presets. In SIR low-power mode (CR.SIRLP) a pulse lasts
+ * 3 periods of UARTCLK / ILPR, i.e. ILPR / 8 us at 24 MHz. In normal SIR
+ * mode it is 3/16 of a bit (2.5 us at 76000 baud). The firmware driver
+ * uses low-power with ILPR 13 (1.6 us), only ~6% duty at 38 kHz.
  */
-static int k_set_divisor(u32 ibrd, u32 fbrd, volatile u32 *out)
+typedef struct {
+    const char *name;
+    u32 sirlp;  /* 1 = low-power mode */
+    u32 ilpr;
+} PulsePreset;
+
+static const PulsePreset k_pulses[] = {
+    { "1.6 us (firmware)", 1, 13  },
+    { "3/16 bit (normal)", 0, 13  },
+    { "4 us",              1, 32  },
+    { "6 us",              1, 48  },
+    { "8 us",              1, 64  },
+    { "10 us",             1, 80  },
+    { "13 us",             1, 104 },
+};
+#define PULSE_COUNT ((int)(sizeof(k_pulses) / sizeof(k_pulses[0])))
+
+
+/*
+ * Runs in kernel mode via kuKernelCall: reprogram the UART.
+ * ibrd/fbrd: baud divisors (ibrd 0 = keep).
+ * pulse: ILPR in bits 0-7, SIRLP flag in bit 16.
+ * Only 4 arguments (all in registers) and no globals (gp may differ);
+ * old CR/LCR_H go to out[0..1].
+ */
+static int k_configure(u32 ibrd, u32 fbrd, u32 pulse, volatile u32 *out)
 {
     volatile u32 *uart = (volatile u32 *)UART_BASE;
+    u32 ilpr = pulse & 0xFF;
+    u32 sirlp = (pulse >> 16) & 1;
 
     while (uart[UART_FR / 4] & 0x08)
         ;
     u32 cr = uart[UART_CR / 4];
     uart[UART_CR / 4] = cr & ~1u;
-    uart[UART_IBRD / 4] = ibrd;
-    uart[UART_FBRD / 4] = fbrd;
+    if (ibrd != 0) {
+        uart[UART_IBRD / 4] = ibrd;
+        uart[UART_FBRD / 4] = fbrd;
+    }
+    uart[UART_ILPR / 4] = ilpr;
     u32 lcr = uart[UART_LCR_H / 4];
     uart[UART_LCR_H / 4] = lcr;
-    uart[UART_CR / 4] = cr;
+    uart[UART_CR / 4] = (cr & ~UART_CR_SIRLP) | (sirlp ? UART_CR_SIRLP : 0);
 
     out[0] = cr;
     out[1] = lcr;
     return 0;
+}
+
+static int configure(u32 ibrd, u32 fbrd)
+{
+    static volatile u32 regs[2];
+    const PulsePreset *p = &k_pulses[g_pulse];
+    KernelCallArg args;
+    memset(&args, 0, sizeof(args));
+    args.arg1 = ibrd;
+    args.arg2 = fbrd;
+    args.arg3 = (p->ilpr & 0xFF) | (p->sirlp << 16);
+    args.arg4 = (u32)regs;
+    int ret = kuKernelCall((void *)k_configure, &args);
+    log_printf("uart config: ibrd %u fbrd %u pulse '%s' (ilpr %u sirlp %u) call 0x%08X, old cr 0x%X lcr 0x%X",
+               (unsigned int)ibrd, (unsigned int)fbrd, p->name, (unsigned int)p->ilpr,
+               (unsigned int)p->sirlp, ret, (unsigned int)regs[0], (unsigned int)regs[1]);
+    return ret;
 }
 
 int irda_set_custom_baud(int baud)
@@ -100,19 +154,38 @@ int irda_set_custom_baud(int baud)
     u32 ibrd = div64 >> 6;
     u32 fbrd = div64 & 0x3F;
 
-    static volatile u32 regs[2];
-    KernelCallArg args;
-    memset(&args, 0, sizeof(args));
-    args.arg1 = ibrd;
-    args.arg2 = fbrd;
-    args.arg3 = (u32)regs;
-    int ret = kuKernelCall((void *)k_set_divisor, &args);
-
-    log_printf("custom baud %d: ibrd %u fbrd %u (real ~%u) call 0x%08X cr 0x%X lcr 0x%X",
-               baud, (unsigned int)ibrd, (unsigned int)fbrd,
-               (unsigned int)((u64)UART_CLOCK * 4 / div64), ret,
-               (unsigned int)regs[0], (unsigned int)regs[1]);
+    log_printf("custom baud %d (real ~%u)", baud, (unsigned int)((u64)UART_CLOCK * 4 / div64));
+    int ret = configure(ibrd, fbrd);
+    g_baud = ret >= 0 ? baud : 0;
     return ret < 0 ? ret : 0;
+}
+
+int irda_pulse_count(void)
+{
+    return PULSE_COUNT;
+}
+
+const char *irda_pulse_name(int index)
+{
+    if (index < 0 || index >= PULSE_COUNT)
+        return "?";
+    return k_pulses[index].name;
+}
+
+int irda_pulse(void)
+{
+    return g_pulse;
+}
+
+int irda_set_pulse(int index)
+{
+    if (index < 0 || index >= PULSE_COUNT)
+        return -1;
+    g_pulse = index;
+    /* Apply right away if the UART is already tuned; otherwise on next baud set. */
+    if (g_fd >= 0 && g_baud != 0)
+        return configure(0, 0) < 0 ? -1 : 0;
+    return 0;
 }
 
 int irda_tx_free(void)

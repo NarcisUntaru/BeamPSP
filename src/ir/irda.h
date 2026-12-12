@@ -28,6 +28,15 @@ int irda_set_baud(int baud);
  */
 int irda_set_custom_baud(int baud);
 
+/*
+ * IR pulse width presets (see irda.c). Index 0 is the firmware default.
+ * irda_set_pulse applies immediately if the port is tuned.
+ */
+int irda_pulse_count(void);
+const char *irda_pulse_name(int index);
+int irda_pulse(void);
+int irda_set_pulse(int index);
+
 /* Free space in the driver's TX buffer, or < 0. */
 int irda_tx_free(void);
 
