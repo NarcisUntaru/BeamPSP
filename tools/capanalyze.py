@@ -75,6 +75,50 @@ def signals(events, baud, max_gap_us=0, end_gap_us=20000):
     return out
 
 
+def predict_byte(period_us, baud):
+    """Byte the UART reads for a start pulse plus pulses every period_us."""
+    bit_us = 1e6 / baud
+    byte = 0xFF
+    k = 1
+    while k * period_us < 9 * bit_us:
+        bit = int(k * period_us / bit_us)
+        if 1 <= bit <= 8:
+            byte &= ~(1 << (bit - 1))
+        k += 1
+    return byte
+
+
+def estimate_carrier(events, baud, lo=30000, hi=60000):
+    """Carrier from back-to-back byte intervals (see src/ir/capture.c). 0 = unknown."""
+    byte = 10e6 / baud
+    iv = [b[0] - a[0] for a, b in zip(events, events[1:])]
+    iv = [d for d in iv if byte * 0.95 <= d < byte + 1e6 / lo + 2]
+    if len(iv) < 8:
+        return 0
+    median = sorted(iv)[len(iv) // 2]
+    close = [d for d in iv if abs(d - median) <= 2]
+    if len(close) < len(iv) // 2:
+        return 0
+    interval = sum(close) / len(close)
+    counts = {}
+    for a, b in zip(events, events[1:]):
+        if abs(b[0] - a[0] - median) <= 2:
+            counts[b[1] & 0xFF] = counts.get(b[1] & 0xFF, 0) + 1
+    common = max(sorted(counts), key=lambda k: counts[k]) if counts else None
+    best, best_key = 0, None
+    for m in range(1, 9):
+        period = interval / m
+        carrier = 1e6 / period
+        if not lo * 0.97 <= carrier <= hi * 1.03:
+            continue
+        if (m - 1) * period >= byte + 1 or m * period < byte - 1:
+            continue
+        key = (predict_byte(period, baud) == common, -abs(carrier - 38000))
+        if best_key is None or key > best_key:
+            best, best_key = carrier, key
+    return int(best / 100 + 0.5) * 100 if best else 0
+
+
 def histogram(values, bucket=50):
     """[(bucket_start, count)] sorted by bucket."""
     hist = {}
@@ -124,6 +168,10 @@ def report(path, args, out):
         top = sorted(values.items(), key=lambda kv: -kv[1])[:8]
         w("byte values: %s\n" % "  ".join("%02X x%d" % kv for kv in top))
 
+    carrier = estimate_carrier(events, hdr["baud"]) if hdr["mode"] != 0 else 0
+    w("carrier estimate: %s\n" % ("%.1f kHz" % (carrier / 1000) if carrier else "unknown"))
+    if args.carrier == 0:
+        args.carrier = carrier or 38000
     sigs = signals(events, hdr["baud"], args.gap, args.end_gap)
     w("%d signal(s)\n" % len(sigs))
     for n, (start, durs) in enumerate(sigs[:args.max_signals]):
@@ -146,7 +194,8 @@ def report(path, args, out):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("files", nargs="+")
-    ap.add_argument("--carrier", type=int, default=38000, help="carrier for raw/Pronto output")
+    ap.add_argument("--carrier", type=int, default=0,
+                    help="carrier for raw/Pronto output (0 = estimate, else 38000)")
     ap.add_argument("--gap", type=int, default=0, help="max gap inside a mark (us), 0 = auto")
     ap.add_argument("--end-gap", type=int, default=20000, help="space that ends a signal (us)")
     ap.add_argument("--max-signals", type=int, default=5)

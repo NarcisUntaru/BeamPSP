@@ -23,6 +23,7 @@ add_executable(BeamPSP
     src/storage/library.c
     src/storage/learned.c
     src/ui/ui.c
+    src/ui/osk.c
     src/util/log.c
     src/diag/kmod.c
 )
@@ -31,6 +32,7 @@ target_compile_options(BeamPSP PRIVATE -Wall -Wextra -O2)
 
 target_link_libraries(BeamPSP PRIVATE
     pspdebug
+    pspgu
     pspdisplay
     pspge
     pspctrl

@@ -14,12 +14,18 @@ mark/space durations from that (`src/ir/capture.c`).
 3. The screen shows the rebuilt signal and, if it is a known protocol
    (`samsung32`, `nec`, `necx`, `sony12/15/20`, `rc5`, `rc6`), the decoded
    address and command.
-4. Press **TRIANGLE** to save it. Buttons are appended to
-   `remotes/learned.txt` as `Learned 01`, `Learned 02`, ...; rename them or
-   move the lines to another remote file on a PC.
+4. Press **TRIANGLE** to save it: the on-screen keyboard asks for a name
+   (default `Learned 01`, `Learned 02`, ...; cancel = don't save). Buttons
+   are appended to `remotes/learned.txt` and show up in the remote list
+   right away. Names may not contain `=`, `#` or brackets (they are
+   replaced); a name already used gets a ` 2`, ` 3`, ... suffix.
 
-Unknown signals are saved as `raw` with a 38 kHz carrier: the IrDA
-receiver cannot measure the carrier frequency.
+Unknown signals are saved as `raw`. In the `direct` modes the carrier is
+estimated from the byte timing: inside a mark a new byte starts on the
+first carrier pulse after the previous byte ended, so bytes arrive an exact
+number of carrier periods apart (4 × 26.3 µs at 38 kHz and 115200 baud).
+The byte values (which data bits saw a pulse) pick that number when several
+fit. If there is no estimate, 38 kHz is used.
 
 Test options: **SQUARE** switches the capture method (`driver`, `direct`,
 `direct, irq off`) and **SELECT** the UART baud rate. Every capture is also
@@ -34,7 +40,7 @@ written to `capture_NN.bin` next to `EBOOT.PBP`.
 python3 tools/capanalyze.py build/captures/*/capture_01.bin --histogram
 ```
 
-It prints the timer calibration, UART error counts, every rebuilt signal
+It prints the timer calibration, UART error counts, the carrier estimate, every rebuilt signal
 with its duration clusters, a Pronto code and a ready-to-paste `raw` button
 line.
 

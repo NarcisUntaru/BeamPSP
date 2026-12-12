@@ -2,6 +2,7 @@
 #include "../ir/irda.h"
 #include "../ir/irrx.h"
 #include "../storage/learned.h"
+#include "osk.h"
 #include "../ir/sender.h"
 #include "../util/log.h"
 #include "../version.h"
@@ -226,6 +227,10 @@ static void draw_learn(const UiState *s)
         printf("No signal found\n");
     }
     pspDebugScreenSetTextColor(COLOR_TEXT);
+    if (c->carrier_hz > 0)
+        printf("carrier ~%d.%d kHz (estimated)\n", c->carrier_hz / 1000, c->carrier_hz % 1000 / 100);
+    else
+        printf("carrier unknown (raw saves use 38 kHz)\n");
     printf("signal: %d durations (mark space ...)\n", c->timing.count);
     for (int i = 0; i < c->timing.count && i < 77; i++)
         printf("%6d%s", c->timing.us[i], i % 11 == 10 ? "\n" : "");
@@ -259,12 +264,22 @@ static void learn_capture(UiState *s)
     }
 }
 
-/* Append the last capture to remotes/learned.txt and rescan the list. */
-static void learn_save(UiState *s, Library *lib)
+/*
+ * Ask for a name with the on-screen keyboard, then append the last capture
+ * to remotes/learned.txt and rescan the list.
+ */
+static void learn_save(UiState *s, Library *lib, volatile int *running)
 {
-    char path[LIBRARY_PATH_MAX + 32], name[REMOTE_NAME_MAX], msg[96];
+    char path[LIBRARY_PATH_MAX + 32], name[REMOTE_NAME_MAX], typed[REMOTE_NAME_MAX], msg[96];
     snprintf(path, sizeof(path), "%s/" LEARNED_FILE_NAME, lib->dir);
-    int ret = learned_append(path, &s->capture.decoded, &s->capture.timing, name, sizeof(name));
+
+    learned_next_name(path, name, sizeof(name));
+    if (!osk_input("Button name", name, typed, sizeof(typed), running)) {
+        set_status(s, COLOR_DIM, "Not saved.");
+        return;
+    }
+    int ret = learned_append(path, &s->capture.decoded, &s->capture.timing,
+                             s->capture.carrier_hz, typed, name, sizeof(name));
     log_printf("learn save to %s: %d (%s)", path, ret, ret == 0 ? name : "-");
     if (ret == 0) {
         snprintf(msg, sizeof(msg), "Saved as '%s' in remotes/" LEARNED_FILE_NAME, name);
@@ -363,7 +378,7 @@ void ui_run(Library *lib, volatile int *running)
             if (pressed & PSP_CTRL_SELECT) { s.learn_baud = (s.learn_baud + 1) % irrx_baud_count(); dirty = 1; }
             if (pressed & PSP_CTRL_CROSS)  { learn_capture(&s); in.old = 0xFFFFFFFF; dirty = 1; }
             if ((pressed & PSP_CTRL_TRIANGLE) && s.learn_number > 0 && s.capture.timing.count > 0) {
-                learn_save(&s, lib);
+                learn_save(&s, lib, running);
                 dirty = 1;
             }
         } else {

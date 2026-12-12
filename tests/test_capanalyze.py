@@ -35,7 +35,7 @@ def simulate(durs, carrier, baud, start_us=0):
             while p < end:
                 if p >= busy:
                     busy = p + byte
-                    events.append((int(busy), 0x00))
+                    events.append((int(busy), ca.predict_byte(period, baud)))
                 p += period
         now = end
     return events
@@ -61,6 +61,12 @@ class CapAnalyzeTest(unittest.TestCase):
         for got, want in zip(durs, sig):
             self.assertLessEqual(abs(got - want), 70)
 
+    def test_carrier(self):
+        for carrier in (30000, 36000, 38000, 40000, 56000):
+            ev = simulate(samsung(0x07, 0x02), carrier, 115200)
+            self.assertAlmostEqual(ca.estimate_carrier(ev, 115200), carrier, delta=carrier / 100)
+        self.assertEqual(ca.estimate_carrier([(0, 0)] * 5, 115200), 0)
+
     def test_clusters(self):
         marks = [540, 560, 590, 4480]
         self.assertEqual([c for _, c in ca.clusters(marks)], [3, 1])
@@ -79,7 +85,7 @@ class CapAnalyzeTest(unittest.TestCase):
                 f.write(capture_bytes(ev, 115200))
             out = io.StringIO()
             args = argparse.Namespace(
-                carrier=38000, gap=0, end_gap=20000, max_signals=5, histogram=True, bucket=50)
+                carrier=0, gap=0, end_gap=20000, max_signals=5, histogram=True, bucket=50)
             ca.report(path, args, out)
             text = out.getvalue()
             self.assertIn("1 signal(s)", text)
@@ -87,6 +93,7 @@ class CapAnalyzeTest(unittest.TestCase):
             self.assertIn("pronto: 0000 006D", text)
             self.assertIn("Signal 1 = raw 38000", text)
             self.assertIn("histogram", text)
+            self.assertIn("carrier estimate: 38.0 kHz", text)
 
 
 if __name__ == "__main__":

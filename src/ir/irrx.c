@@ -233,12 +233,15 @@ int irrx_capture(IrRxMode mode, int baud, int duration_us, IrRxCapture *out)
     ir_capture_error_counts(g_events, out->count, out->errors);
     out->bursts = ir_capture_reconstruct(g_events, out->count, baud, 0, 0, &out->timing);
     ir_capture_learn(g_events, out->count, baud, &out->timing, &out->decoded);
+    if (mode != IRRX_DRIVER)
+        out->carrier_hz = ir_capture_estimate_carrier(g_events, out->count, baud);
 
     log_printf("rx capture mode '%s' baud %d: result 0x%08X, %d events, %d bursts, "
                "errors FE %d PE %d BE %d OE %d, timer %d us vs systime %d us",
                irrx_mode_name(mode), baud, out->result, out->count, out->bursts,
                out->errors[0], out->errors[1], out->errors[2], out->errors[3],
                out->timer_us, out->systime_us);
+    log_printf("rx carrier estimate: %d Hz", out->carrier_hz);
     char line[200];
     int len = 0;
     for (int i = 0; i < out->timing.count && len < (int)sizeof(line) - 12; i++)

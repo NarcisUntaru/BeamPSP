@@ -31,6 +31,7 @@ typedef struct {
     int result;             /* 0 or < 0 */
     IrTiming timing;        /* signal picked for learning (may be empty) */
     IrDecoded decoded;      /* its protocol, PROTO_NONE if unknown */
+    int carrier_hz;         /* estimated from byte timing, 0 = unknown */
     const IrRxEvent *events;
 } IrRxCapture;
 

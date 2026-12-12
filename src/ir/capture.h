@@ -56,6 +56,21 @@ int ir_capture_signal(const IrRxEvent *ev, int count, int baud, int max_gap_us,
  */
 int ir_capture_learn(const IrRxEvent *ev, int count, int baud, IrTiming *out, IrDecoded *decoded);
 
+/*
+ * Estimate the remote's carrier from the byte timing (direct capture only).
+ * Inside a mark a new byte starts on the first carrier pulse after the
+ * previous byte ended, so consecutive bytes are m carrier periods apart,
+ * m = ceil(byte_us / period). The interval is measured precisely; the byte
+ * values (which data bits saw a pulse) pick m when several fit.
+ * Returns the carrier in Hz (rounded to 100 Hz) or 0 if unknown.
+ */
+#define IR_CARRIER_MIN 30000
+#define IR_CARRIER_MAX 60000
+int ir_capture_estimate_carrier(const IrRxEvent *ev, int count, int baud);
+
+/* Byte the UART would read for one start pulse plus pulses every period_us. */
+unsigned int ir_capture_predict_byte(double period_us, int baud);
+
 /* Count events carrying each UART error flag (out[0..3] = FE, PE, BE, OE). */
 void ir_capture_error_counts(const IrRxEvent *ev, int count, int out[4]);
 

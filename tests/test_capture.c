@@ -46,8 +46,8 @@ static int simulate(const IrTiming *t, int carrier, int baud, unsigned int start
                     seed = seed * 1103515245u + 12345u;
                     unsigned int j = jitter_us ? (seed >> 16) % (unsigned int)jitter_us : 0;
                     if (n < MAX_EVENTS) {
-                        g_ev[n].t_us = (unsigned int)busy_until + j;
-                        g_ev[n].data = 0x00;
+                        g_ev[n].t_us = (unsigned int)(busy_until + j);
+                        g_ev[n].data = ir_capture_predict_byte(period, baud);
                         n++;
                     }
                 }
@@ -328,6 +328,47 @@ static void test_learn_pick(void)
     CHECK(ir_capture_learn(ev, 0, 115200, &out, &d) == 0 && out.count == 0);
 }
 
+static void test_predict_byte(void)
+{
+    printf("predict byte\n");
+    /* 38 kHz at 115200: pulses at 26.3, 52.6 us -> bits 3 and 6 (data 2, 5). */
+    CHECK(ir_capture_predict_byte(1e6 / 38000, 115200) == (0xFFu & ~0x04u & ~0x20u));
+    /* One pulse per byte at a high baud: all data bits stay 1. */
+    CHECK(ir_capture_predict_byte(1e6 / 38000, 460800) == 0xFF);
+}
+
+static void test_carrier(void)
+{
+    printf("carrier estimate\n");
+    static const int carriers[] = { 30000, 33000, 36000, 37900, 38000, 40000, 455000 / 10, 56000 };
+    static const int bauds[] = { 115200, 230400 };
+    IrTiming sig;
+    samsung_encode(&sig, 0x07, 0x02);
+    for (size_t b = 0; b < sizeof(bauds) / sizeof(bauds[0]); b++) {
+        for (size_t i = 0; i < sizeof(carriers) / sizeof(carriers[0]); i++) {
+            int n = simulate(&sig, carriers[i], bauds[b], 1000, 0, 1);
+            int est = ir_capture_estimate_carrier(g_ev, n, bauds[b]);
+            int ok = abs(est - carriers[i]) <= carriers[i] / 100;
+            if (!ok)
+                printf("  carrier %d @ %d: estimated %d\n", carriers[i], bauds[b], est);
+            CHECK(ok);
+        }
+    }
+    /* Jitter of a few us is averaged out. */
+    int n = simulate(&sig, 36000, 115200, 1000, 3, 7);
+    int est = ir_capture_estimate_carrier(g_ev, n, 115200);
+    CHECK(abs(est - 36000) <= 500);
+
+    /* Too few events, or driver-style timestamps (all equal per chunk). */
+    CHECK(ir_capture_estimate_carrier(g_ev, 5, 115200) == 0);
+    static IrRxEvent chunked[64];
+    for (int k = 0; k < 64; k++) {
+        chunked[k].t_us = (unsigned int)(k / 16) * 2000;
+        chunked[k].data = 0;
+    }
+    CHECK(ir_capture_estimate_carrier(chunked, 64, 115200) == 0);
+}
+
 int main(void)
 {
     test_byte_us();
@@ -344,6 +385,8 @@ int main(void)
     test_decode_through_capture();
     test_decode_rejects();
     test_learn_pick();
+    test_predict_byte();
+    test_carrier();
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
