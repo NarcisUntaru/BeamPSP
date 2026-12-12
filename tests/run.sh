@@ -13,5 +13,18 @@ cc "${CFLAGS[@]}" -o "$OUT/test_encoders" \
     tests/test_encoders.c src/ir/encode.c src/ir/encoders/*.c src/ir/modulator.c \
     src/storage/remote.c src/ir/protocol.c
 
-echo "== test_remote";   "$OUT/test_remote" remotes/samsung_tv.txt
-echo "== test_encoders"; "$OUT/test_encoders"
+echo "== test_beamconv (python)"
+python3 -I tests/test_beamconv.py 2>&1 | tail -1
+
+# Convert the import fixtures, then the C parser must accept every result.
+IMPORT="$OUT/import"
+rm -rf "$IMPORT" && mkdir -p "$IMPORT"
+for f in tests/fixtures/import/*.lircd.conf; do
+    python3 -I tools/beamconv.py lirc "$f" -o "$IMPORT" 2>/dev/null || true
+done
+python3 -I tools/beamconv.py irdb tests/fixtures/import/irdb.csv -o "$IMPORT/irdb.txt" 2>/dev/null
+
+echo "== test_remote (+ remotes/ and converted files)"
+"$OUT/test_remote" remotes/samsung_tv.txt remotes/*.txt "$IMPORT"/*.txt
+echo "== test_encoders"
+"$OUT/test_encoders"

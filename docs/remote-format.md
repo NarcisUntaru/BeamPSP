@@ -52,7 +52,10 @@ While a button is held, the protocol's repeat frame is sent every frame
 period: the full frame for `samsung32`, `sony*`, `rc5`, `rc6` and `raw`,
 the short repeat code for `nec` / `necx`. For `rc5` / `rc6` the toggle bit
 flips on every new press and stays the same while the button is held.
-A `raw` signal is repeated after 40 ms of silence.
+A `raw` (or Pronto) signal that ends with a space uses that space as the
+gap before the next frame; one that ends with a mark gets 40 ms of silence.
+
+Lines can be up to 4095 characters long (enough for big Pronto codes).
 
 A button value has one of these forms:
 
@@ -61,6 +64,21 @@ A button value has one of these forms:
 | `Name = <command>` | Default protocol and address from the header. |
 | `Name = <protocol> <address> <command>` | Own protocol and address. |
 | `Name = raw <carrier> <mark> <space> <mark> ...` | Raw mark/space durations in µs, starting with a mark. Max 256 durations. |
+| `Name = pronto <word> <word> ...` | Pronto HEX code (4 hex digits per word), see below. |
+
+### Pronto HEX
+
+Supported Pronto types:
+
+- `0000` (learned code): `0000 <freq> <once pairs> <repeat pairs> <bursts...>`.
+  The *once* sequence is sent when the button is pressed, the *repeat*
+  sequence while it is held (if there is none, *once* is repeated). Max
+  128 pairs per sequence. The carrier is `4145146 / freq` Hz.
+- `5000` (RC5): `5000 <freq> 0000 0001 <system> <command>`, sent as `rc5`.
+- `5001` (RC6): `5001 <freq> 0000 0001 <system> <command>`, sent as `rc6`.
+
+Codes from LIRC config files and IRDB CSV files can be converted with
+`tools/beamconv.py`, see [import.md](import.md).
 
 ## Protocols
 
@@ -76,7 +94,6 @@ A button value has one of these forms:
 | `rc6`       | 8            | 8            | 36 kHz  | 1              | ✅ implemented, untested |
 | `raw`       | —            | —            | given   | 1              | ✅ implemented, untested |
 
-Planned later: `pronto` (Pronto HEX).
 
 ## Errors
 

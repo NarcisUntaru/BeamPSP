@@ -182,12 +182,30 @@ static void test_errors(void)
     CHECK(has_error(0, "cannot open"));
 }
 
+/* Files given after the first argument must parse without any error. */
+static void test_clean_files(int argc, char **argv)
+{
+    if (argc <= 2)
+        return;
+    printf("clean files\n");
+    for (int i = 2; i < argc; i++) {
+        int errors = remote_load_file(&r, argv[i]);
+        if (errors) {
+            printf("  %s:\n", argv[i]);
+            dump_errors();
+        }
+        CHECK(errors == 0);
+        CHECK(r.button_count > 0);
+    }
+}
+
 int main(int argc, char **argv)
 {
     test_samsung_file(argc > 1 ? argv[1] : "remotes/samsung_tv.txt");
     test_doc_example();
     test_crlf_bom_case();
     test_errors();
+    test_clean_files(argc, argv);
 
     printf("\n%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
