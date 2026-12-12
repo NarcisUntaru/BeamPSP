@@ -38,12 +38,11 @@ static int exit_callback(int arg1, int arg2, void *common)
     return 0;
 }
 
-/* Sleep / resume: the UART loses its setup while the PSP sleeps. */
+/* Power events (sleep switch, suspend, resume) go to the UI thread. */
 static int power_callback(int unknown, int info, void *common)
 {
     (void)unknown; (void)common;
-    if (info & PSP_POWER_CB_RESUME_COMPLETE)
-        ui_notify_resume();
+    ui_notify_power(info);
     return 0;
 }
 

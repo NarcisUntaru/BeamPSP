@@ -1052,12 +1052,15 @@ static void open_remote(UiState *s, const Library *lib)
                lib->entries[s->card_sel].file, s->layout.count, s->layout.pages, s->layout.faceplate);
 }
 
+static void ensure_irda_open(UiState *s);
+
 /* Send the selected key; keeps repeating while CROSS stays held. */
 static void send_selected(UiState *s, const Library *lib, volatile int *running)
 {
     const RemoteButton *b = &s->remote.buttons[s->layout.keys[s->key_sel].button];
     char msg[96];
 
+    ensure_irda_open(s);
     s->key_pressed = s->key_sel;
     set_status(s, C_ACCENT, "Sending...");
     render(s, lib);
@@ -1172,24 +1175,68 @@ static void change_setting(UiState *s, int dir)
     s->settings_dirty = 1;
 }
 
-static volatile int g_resumed = 0;
+static volatile int g_power_info = 0;     /* last PSP_POWER_CB_* flags */
+static volatile int g_sleep_request = 0;  /* power switch pushed */
+static volatile int g_resumed = 0;        /* woke up from sleep */
 
-void ui_notify_resume(void)
+void ui_notify_power(int info)
 {
-    g_resumed = 1;
+    if (info & PSP_POWER_CB_POWER_SWITCH)
+        g_sleep_request = 1;
+    if (info & (PSP_POWER_CB_RESUMING | PSP_POWER_CB_RESUME_COMPLETE))
+        g_resumed = 1;
+    g_power_info = info;
 }
 
-/* After sleep the UART lost its setup: reopen the port, the next send retunes. */
-static void handle_resume(UiState *s)
+/*
+ * The IrDA driver refuses to sleep while irda0: is open: close it when the
+ * power switch is pushed (the pending sleep then goes ahead), reopen it
+ * after resume. If the PSP did not go to sleep by itself, ask for it.
+ */
+static void handle_power(UiState *s)
 {
-    if (!g_resumed)
-        return;
-    g_resumed = 0;
-    log_printf("resumed from sleep: reopening irda0:");
-    irda_close();
-    irda_open();
-    apply_settings(s);
-    set_status(s, C_MUTED, "Woke up from sleep: IR port reopened.");
+    static int last_info = 0, parked = 0, wait_frames = 0;
+    int info = g_power_info;
+    if (info != last_info) {
+        log_printf("power event 0x%08X", info);
+        last_info = info;
+    }
+
+    if (g_sleep_request) {
+        g_sleep_request = 0;
+        if (irda_is_open()) {
+            log_printf("power switch: closing irda0: so the PSP can sleep");
+            irda_close();
+            parked = 1;
+            wait_frames = 120;
+        }
+    }
+    if (g_resumed) {
+        g_resumed = 0;
+        wait_frames = 0;
+        if (parked || !irda_is_open()) {
+            log_printf("resumed: reopening irda0:");
+            irda_close();
+            irda_open();
+            apply_settings(s);
+            parked = 0;
+            set_status(s, C_MUTED, "Woke up from sleep: IR port reopened.");
+        }
+    }
+    if (wait_frames > 0 && --wait_frames == 0 && parked && !irda_is_open()) {
+        int ret = scePowerRequestSuspend();
+        log_printf("no sleep after closing irda0:, scePowerRequestSuspend: 0x%08X", ret);
+    }
+}
+
+/* Before a send: reopen the port if it was parked for a sleep that did not happen. */
+static void ensure_irda_open(UiState *s)
+{
+    if (!irda_is_open()) {
+        log_printf("irda0: closed before a send, reopening");
+        irda_open();
+        apply_settings(s);
+    }
 }
 
 /* One warning per session when the battery runs low (the IR LED gets weaker). */
@@ -1235,7 +1282,7 @@ void ui_run(Library *lib, volatile int *running)
 
     while (*running) {
         unsigned int pressed = read_input(&in);
-        handle_resume(&s);
+        handle_power(&s);
         check_battery(&s);
 
         if (s.screen == SCREEN_REMOTES) {
