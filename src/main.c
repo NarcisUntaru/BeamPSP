@@ -4,6 +4,7 @@
 #include <pspkernel.h>
 #include <pspdebug.h>
 #include <pspctrl.h>
+#include <psppower.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -21,13 +22,28 @@ PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU);
 #define DEFAULT_APP_DIR "ms0:/PSP/GAME/BeamPSP"
 
 static volatile int running = 1;
+static volatile int cleaned_up = 0;  /* main finished closing the IR port */
 
-/* Called when the user picks "Exit" from the HOME menu. */
+/*
+ * HOME -> Exit: let the main thread leave its loop and close the IR port,
+ * then exit (with a timeout in case it is stuck).
+ */
 static int exit_callback(int arg1, int arg2, void *common)
 {
     (void)arg1; (void)arg2; (void)common;
     running = 0;
+    for (int i = 0; i < 100 && !cleaned_up; i++)
+        sceKernelDelayThread(20000);
     sceKernelExitGame();
+    return 0;
+}
+
+/* Sleep / resume: the UART loses its setup while the PSP sleeps. */
+static int power_callback(int unknown, int info, void *common)
+{
+    (void)unknown; (void)common;
+    if (info & PSP_POWER_CB_RESUME_COMPLETE)
+        ui_notify_resume();
     return 0;
 }
 
@@ -36,6 +52,8 @@ static int callback_thread(SceSize args, void *argp)
     (void)args; (void)argp;
     int cbid = sceKernelCreateCallback("Exit Callback", exit_callback, NULL);
     sceKernelRegisterExitCallback(cbid);
+    int pwid = sceKernelCreateCallback("Power Callback", power_callback, NULL);
+    scePowerRegisterCallback(-1, pwid);
     sceKernelSleepThreadCB();
     return 0;
 }
@@ -115,6 +133,8 @@ int main(int argc, char **argv)
     ui_run(&lib, &running);
 
     irda_close();
+    log_printf("exit");
+    cleaned_up = 1;
     gfx_shutdown();
     sceKernelExitGame();
     return 0;

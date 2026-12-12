@@ -22,6 +22,7 @@ add_executable(BeamPSP
     src/storage/remote.c
     src/storage/library.c
     src/storage/learned.c
+    src/storage/settings.c
     src/gfx/gfx.c
     src/ui/ui.c
     src/ui/layout.c
@@ -59,5 +60,6 @@ create_pbp_file(
     TARGET BeamPSP
     TITLE "BeamPSP"
     ICON_PATH ${CMAKE_CURRENT_SOURCE_DIR}/assets/ICON0.png
+    BACKGROUND_PATH ${CMAKE_CURRENT_SOURCE_DIR}/assets/PIC1.png
     BUILD_PRX
 )

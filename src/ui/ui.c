@@ -7,6 +7,7 @@
 #include "../ir/irrx.h"
 #include "../ir/sender.h"
 #include "../storage/learned.h"
+#include "../storage/settings.h"
 #include "../util/log.h"
 #include "../version.h"
 
@@ -25,6 +26,8 @@
 
 #define LEARN_DIR         "ms0:/PSP/GAME/BeamPSP"
 #define LEARN_DURATION_US 3000000
+#define SETTINGS_PATH     LEARN_DIR "/" SETTINGS_FILE_NAME
+#define LOW_BATTERY_PCT   10
 
 /* Remote list: carousel, one big card in the middle. */
 #define CAR_W      210     /* centre card */
@@ -34,7 +37,9 @@
 #define CAR_SIDE   0.72f   /* scale of the neighbours */
 #define CAR_DOTS_Y 216
 
-typedef enum { SCREEN_REMOTES, SCREEN_REMOTE, SCREEN_LEARN } Screen;
+typedef enum { SCREEN_REMOTES, SCREEN_REMOTE, SCREEN_LEARN, SCREEN_SETTINGS } Screen;
+
+enum { SET_PULSE, SET_REPEATS, SET_CARRIER, SET_OPEN_LAST, SET_COUNT };
 
 typedef struct {
     Screen screen;
@@ -53,6 +58,10 @@ typedef struct {
     int learn_baud;           /* index into irrx bauds */
     int learn_number;         /* captures taken this session */
     IrRxCapture capture;      /* last capture */
+    Settings settings;        /* persistent, see settings.txt */
+    int settings_dirty;       /* changed since the last save */
+    int set_sel;              /* settings screen row */
+    int low_battery_warned;
 } UiState;
 
 typedef struct {
@@ -114,6 +123,12 @@ static const PreviewStep k_preview[] = {
     { PSP_CTRL_TRIANGLE,   6, "13_learn" },
     { PSP_CTRL_CROSS,     10, "15_learn_result" },  /* 14 is the capture overlay */
     { PSP_CTRL_CIRCLE,    16, "16_back" },
+    { PSP_CTRL_SQUARE,     6, "17_settings" },
+    { PSP_CTRL_DOWN,       3, NULL },
+    { PSP_CTRL_RIGHT,      3, NULL },
+    { PSP_CTRL_DOWN,       3, NULL },
+    { PSP_CTRL_RIGHT,      6, "18_settings_changed" },
+    { PSP_CTRL_CIRCLE,     6, NULL },
 };
 #define PREVIEW_STEPS ((int)(sizeof(k_preview) / sizeof(k_preview[0])))
 
@@ -304,11 +319,13 @@ static void draw_battery(float right)
     int pct = scePowerIsBatteryExist() ? scePowerGetBatteryLifePercent() : -1;
     if (pct < 0 || pct > 100)
         return;
-    unsigned int color = pct <= 15 ? C_ERROR : C_MUTED;
+    int charging = scePowerIsBatteryCharging() > 0;
+    unsigned int color = charging ? C_OK : pct <= 15 ? C_ERROR : C_MUTED;
     float x = right - 22;
     gfx_icon(ICON_BATTERY, x + 11, 15, 22, color);
     gfx_rect(x + 3.5f, 12, 13.0f * pct / 100, 6, color);
-    gfx_textf(FONT_REGULAR, x - 4, 20, 0.5f, C_MUTED, ALIGN_RIGHT, "%d%%", pct);
+    gfx_textf(FONT_REGULAR, x - 4, 20, 0.5f, charging ? C_OK : C_MUTED, ALIGN_RIGHT,
+              charging ? "+%d%%" : "%d%%", pct);
 }
 
 static void draw_header(const char *crumb)
@@ -543,9 +560,10 @@ static void draw_remotes(const UiState *s, const Library *lib)
     }
 
     static const Hint h[] = {
-        { H_CROSS, "Open" }, { H_LEFTRIGHT, "Browse" }, { H_TRIANGLE, "Learn" }, { H_START, "Exit" },
+        { H_CROSS, "Open" }, { H_LEFTRIGHT, "Browse" }, { H_TRIANGLE, "Learn" },
+        { H_SQUARE, "Settings" }, { H_START, "Exit" },
     };
-    draw_footer(h, 4);
+    draw_footer(h, 5);
 }
 
 /* ---- remote screen ------------------------------------------------------ */
@@ -849,6 +867,84 @@ static void draw_learn(const UiState *s)
     }
 }
 
+/* ---- settings screen ---------------------------------------------------- */
+
+static const char *carrier_name(int hz, char *buf, int size)
+{
+    if (hz == 0)
+        return "Auto (from remote)";
+    snprintf(buf, size, "%d kHz", hz / 1000);
+    return buf;
+}
+
+static void draw_settings(const UiState *s)
+{
+    draw_header("Settings");
+    static const struct { unsigned char icon; const char *label; const char *help; } rows[SET_COUNT] = {
+        { ICON_LEARN,  "IR pulse",           "Width of every IR flash. 8 us works best on most TVs." },
+        { ICON_FFWD,   "Extra repeats",      "Repeat frames added to every press, for TVs that miss short presses." },
+        { ICON_REMOTE, "Carrier",            "Auto uses the carrier from the remote file." },
+        { ICON_HOME,   "Open last remote",   "Skip the list at start and open the last used remote." },
+    };
+    const Settings *st = &s->settings;
+    for (int i = 0; i < SET_COUNT; i++) {
+        float x = 16, y = 42 + i * 40, w = GFX_WIDTH - 32, h = 34;
+        int sel = i == s->set_sel;
+        if (sel) {
+            gfx_glow(GFX_WIDTH / 2.0f, y + h / 2, 160, gfx_alpha(C_ACCENT, 0x20));
+            gfx_rrect(x - 2, y - 2, w + 4, h + 4, 11, C_ACCENT);
+        }
+        gfx_rrect(x, y, w, h, 9, sel ? C_SURFACE_HI : C_SURFACE);
+        gfx_circle(x + 19, y + h / 2, 11, gfx_alpha(C_ACCENT, sel ? 0x55 : 0x30));
+        gfx_icon((AtlasRegion)rows[i].icon, x + 19, y + h / 2, 14, sel ? C_TEXT : C_ACCENT);
+        gfx_text(FONT_BOLD, x + 38, y + 22, 0.6f, sel ? C_TEXT : C_MUTED, ALIGN_LEFT, rows[i].label);
+
+        char buf[32];
+        const char *value = "";
+        switch (i) {
+        case SET_PULSE:
+            value = irda_pulse_name(irda_pulse());
+            break;
+        case SET_REPEATS:
+            snprintf(buf, sizeof(buf), st->extra_repeats ? "+%d" : "None", st->extra_repeats);
+            value = buf;
+            break;
+        case SET_CARRIER:
+            value = carrier_name(st->carrier_hz, buf, sizeof(buf));
+            break;
+        case SET_OPEN_LAST:
+            value = st->open_last ? "On" : "Off";
+            break;
+        }
+        float right = x + w - 14;
+        if (sel) {
+            gfx_icon(ICON_RIGHT, right - 4, y + h / 2, 14, C_ACCENT);
+            right -= 18;
+        }
+        float vx = gfx_text(FONT_REGULAR, right, y + 22, 0.6f, sel ? C_TEXT : C_MUTED, ALIGN_RIGHT, value);
+        (void)vx;
+        if (sel) {
+            float vw = gfx_text_width(FONT_REGULAR, 0.6f, value);
+            gfx_icon(ICON_LEFT, right - vw - 12, y + h / 2, 14, C_ACCENT);
+        }
+    }
+
+    const char *help = rows[s->set_sel].help;
+    if (s->set_sel == SET_CARRIER && st->carrier_hz)
+        help = "Forces this carrier on every remote. Use it only if a TV does not react.";
+    gfx_text_fit(FONT_REGULAR, 18, 214, 0.52f, C_MUTED, ALIGN_LEFT, GFX_WIDTH - 36, help);
+    if (s->status[0])
+        draw_status(s, 18, GFX_WIDTH - 36);
+    else
+        gfx_text(FONT_REGULAR, 18, INFO_BASE, 0.5f, C_FAINT, ALIGN_LEFT,
+                 "Saved to settings.txt  -  BeamPSP " BEAMPSP_VERSION);
+
+    static const Hint h[] = {
+        { H_DPAD, "Select" }, { H_LEFTRIGHT, "Change" }, { H_CIRCLE, "Back" },
+    };
+    draw_footer(h, 3);
+}
+
 static void render(const UiState *s, const Library *lib)
 {
     gfx_begin(C_BG_BOTTOM);
@@ -857,6 +953,8 @@ static void render(const UiState *s, const Library *lib)
         draw_remotes(s, lib);
     else if (s->screen == SCREEN_LEARN)
         draw_learn(s);
+    else if (s->screen == SCREEN_SETTINGS)
+        draw_settings(s);
     else
         draw_remote(s);
     if (s->busy)
@@ -936,6 +1034,11 @@ static void learn_save(UiState *s, Library *lib, volatile int *running)
 static void open_remote(UiState *s, const Library *lib)
 {
     library_load(lib, s->card_sel, &s->remote);
+    if (strcmp(s->settings.last_remote, lib->entries[s->card_sel].file) != 0) {
+        snprintf(s->settings.last_remote, sizeof(s->settings.last_remote), "%s",
+                 lib->entries[s->card_sel].file);
+        s->settings_dirty = 1;
+    }
     layout_build(&s->remote, &s->layout);
     s->screen = SCREEN_REMOTE;
     s->key_sel = 0;
@@ -1008,6 +1111,100 @@ static void move_card(UiState *s, const Library *lib, int dx)
         s->card_sel = sel;
 }
 
+/* ---- settings / power ---------------------------------------------------- */
+
+static void save_settings(UiState *s)
+{
+    if (!s->settings_dirty)
+        return;
+    int ret = settings_save(SETTINGS_PATH, &s->settings);
+    log_printf("settings saved: %d", ret);
+    s->settings_dirty = 0;
+}
+
+static void apply_settings(UiState *s)
+{
+    Settings *st = &s->settings;
+    if (st->pulse >= 0 && st->pulse < irda_pulse_count())
+        irda_set_pulse(st->pulse);
+    if (st->learn_mode < 0 || st->learn_mode >= IRRX_MODE_COUNT)
+        st->learn_mode = 0;
+    if (st->learn_baud < 0 || st->learn_baud >= irrx_baud_count())
+        st->learn_baud = 0;
+    s->learn_mode = st->learn_mode;
+    s->learn_baud = st->learn_baud;
+    ir_send_set_options(st->extra_repeats, st->carrier_hz);
+}
+
+/* Settings screen: LEFT / RIGHT change the selected row by dir. */
+static void change_setting(UiState *s, int dir)
+{
+    Settings *st = &s->settings;
+    switch (s->set_sel) {
+    case SET_PULSE: {
+        int n = irda_pulse_count();
+        int next = (irda_pulse() + dir + n) % n;
+        irda_set_pulse(next);
+        st->pulse = next;
+        log_printf("pulse -> %s", irda_pulse_name(next));
+        break;
+    }
+    case SET_REPEATS:
+        st->extra_repeats += dir;
+        if (st->extra_repeats < 0)
+            st->extra_repeats = SETTINGS_MAX_EXTRA_REPEATS;
+        if (st->extra_repeats > SETTINGS_MAX_EXTRA_REPEATS)
+            st->extra_repeats = 0;
+        break;
+    case SET_CARRIER: {
+        int i = 0;
+        while (i < SETTINGS_CARRIER_COUNT && k_settings_carriers[i] != st->carrier_hz)
+            i++;
+        i = (i + dir + SETTINGS_CARRIER_COUNT) % SETTINGS_CARRIER_COUNT;
+        st->carrier_hz = k_settings_carriers[i];
+        break;
+    }
+    case SET_OPEN_LAST:
+        st->open_last = !st->open_last;
+        break;
+    }
+    ir_send_set_options(st->extra_repeats, st->carrier_hz);
+    s->settings_dirty = 1;
+}
+
+static volatile int g_resumed = 0;
+
+void ui_notify_resume(void)
+{
+    g_resumed = 1;
+}
+
+/* After sleep the UART lost its setup: reopen the port, the next send retunes. */
+static void handle_resume(UiState *s)
+{
+    if (!g_resumed)
+        return;
+    g_resumed = 0;
+    log_printf("resumed from sleep: reopening irda0:");
+    irda_close();
+    irda_open();
+    apply_settings(s);
+    set_status(s, C_MUTED, "Woke up from sleep: IR port reopened.");
+}
+
+/* One warning per session when the battery runs low (the IR LED gets weaker). */
+static void check_battery(UiState *s)
+{
+    if (s->low_battery_warned || !scePowerIsBatteryExist() || scePowerIsBatteryCharging())
+        return;
+    int pct = scePowerGetBatteryLifePercent();
+    if (pct >= 0 && pct <= LOW_BATTERY_PCT) {
+        s->low_battery_warned = 1;
+        log_printf("battery low: %d%%", pct);
+        set_status(s, C_WARN, "Battery low: the IR range gets shorter.");
+    }
+}
+
 /* ---- main loop ---------------------------------------------------------- */
 
 void ui_run(Library *lib, volatile int *running)
@@ -1022,14 +1219,34 @@ void ui_run(Library *lib, volatile int *running)
     preview_init();
 #endif
 
+    int loaded = settings_load(SETTINGS_PATH, &s.settings);
+    log_printf("settings: %s, last '%s', pulse %d, repeats +%d, carrier %d, open last %d",
+               loaded == 0 ? "loaded" : "defaults", s.settings.last_remote, s.settings.pulse,
+               s.settings.extra_repeats, s.settings.carrier_hz, s.settings.open_last);
+    apply_settings(&s);
+    for (int i = 0; i < lib->count; i++) {
+        if (s.settings.last_remote[0] && strcmp(lib->entries[i].file, s.settings.last_remote) == 0) {
+            s.card_sel = i;
+            s.card_pos = (float)i;
+            if (s.settings.open_last && lib->entries[i].errors == 0)
+                open_remote(&s, lib);
+        }
+    }
+
     while (*running) {
         unsigned int pressed = read_input(&in);
+        handle_resume(&s);
+        check_battery(&s);
 
         if (s.screen == SCREEN_REMOTES) {
             if (pressed & PSP_CTRL_START)
                 break;
             if (pressed & (PSP_CTRL_LEFT | PSP_CTRL_LTRIGGER))  move_card(&s, lib, -1);
             if (pressed & (PSP_CTRL_RIGHT | PSP_CTRL_RTRIGGER)) move_card(&s, lib, 1);
+            if (pressed & PSP_CTRL_SQUARE) {
+                s.screen = SCREEN_SETTINGS;
+                set_status(&s, C_FAINT, "");
+            }
             int learn_card = s.card_sel == lib->count;
             if ((pressed & PSP_CTRL_CROSS) && !learn_card)
                 open_remote(&s, lib);
@@ -1038,15 +1255,36 @@ void ui_run(Library *lib, volatile int *running)
                 set_status(&s, C_FAINT, "Experimental: details also go to log.txt");
                 log_printf("learn screen");
             }
+        } else if (s.screen == SCREEN_SETTINGS) {
+            if (pressed & PSP_CTRL_UP)
+                s.set_sel = (s.set_sel + SET_COUNT - 1) % SET_COUNT;
+            if (pressed & PSP_CTRL_DOWN)
+                s.set_sel = (s.set_sel + 1) % SET_COUNT;
+            if (pressed & PSP_CTRL_LEFT)
+                change_setting(&s, -1);
+            if (pressed & (PSP_CTRL_RIGHT | PSP_CTRL_CROSS))
+                change_setting(&s, 1);
+            if (pressed & PSP_CTRL_CIRCLE) {
+                save_settings(&s);
+                s.screen = SCREEN_REMOTES;
+                set_status(&s, C_FAINT, "");
+            }
         } else if (s.screen == SCREEN_LEARN) {
             if (pressed & PSP_CTRL_CIRCLE) {
                 s.screen = SCREEN_REMOTES;
                 set_status(&s, C_FAINT, "");
+                save_settings(&s);
             }
-            if (pressed & PSP_CTRL_SQUARE)
+            if (pressed & PSP_CTRL_SQUARE) {
                 s.learn_mode = (s.learn_mode + 1) % IRRX_MODE_COUNT;
-            if (pressed & PSP_CTRL_SELECT)
+                s.settings.learn_mode = s.learn_mode;
+                s.settings_dirty = 1;
+            }
+            if (pressed & PSP_CTRL_SELECT) {
                 s.learn_baud = (s.learn_baud + 1) % irrx_baud_count();
+                s.settings.learn_baud = s.learn_baud;
+                s.settings_dirty = 1;
+            }
             if (pressed & PSP_CTRL_CROSS) {
                 learn_capture(&s, lib);
                 in.old = 0xFFFFFFFF; /* ignore buttons pressed during the capture */
@@ -1060,6 +1298,7 @@ void ui_run(Library *lib, volatile int *running)
             if (pressed & PSP_CTRL_CIRCLE) {
                 s.screen = SCREEN_REMOTES;
                 set_status(&s, C_FAINT, "");
+                save_settings(&s);
             }
             if (pressed & PSP_CTRL_UP)    s.key_sel = layout_move(l, s.key_sel, 0, -1);
             if (pressed & PSP_CTRL_DOWN)  s.key_sel = layout_move(l, s.key_sel, 0, 1);
@@ -1081,6 +1320,8 @@ void ui_run(Library *lib, volatile int *running)
                 if (irda_set_pulse(next) == 0) {
                     snprintf(msg, sizeof(msg), "IR pulse: %s", irda_pulse_name(next));
                     set_status(&s, C_OK, msg);
+                    s.settings.pulse = next;
+                    s.settings_dirty = 1;
                 } else {
                     set_status(&s, C_ERROR, "Could not change the IR pulse");
                 }
@@ -1100,4 +1341,5 @@ void ui_run(Library *lib, volatile int *running)
         preview_after_frame(pressed, running);
 #endif
     }
+    save_settings(&s);
 }

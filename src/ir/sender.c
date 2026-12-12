@@ -45,6 +45,15 @@ static int build(const IrTiming *t, int carrier, int period_us, unsigned char *o
     return len >= FRAME_BUF_SIZE ? -1 : len;
 }
 
+static int g_extra_repeats = 0;
+static int g_carrier_override = 0;
+
+void ir_send_set_options(int extra_repeats, int carrier_hz)
+{
+    g_extra_repeats = extra_repeats < 0 ? 0 : extra_repeats;
+    g_carrier_override = carrier_hz > 0 ? carrier_hz : 0;
+}
+
 static int queue(const unsigned char *data, int len, IrSendInfo *info)
 {
     info->io_result = irda_write_all(data, len);
@@ -68,7 +77,7 @@ int ir_send_start(const Remote *r, const RemoteButton *b, IrSendInfo *info)
     if (!ir_encode_button(r, b, g_toggle, &frames))
         return IR_SEND_UNSUPPORTED;
 
-    info->carrier_hz = remote_button_carrier(r, b);
+    info->carrier_hz = g_carrier_override ? g_carrier_override : remote_button_carrier(r, b);
     /* Retune when the carrier changed or something else (learn mode) moved the baud. */
     int baud = modulator_baud_for_carrier(info->carrier_hz);
     if (irda_current_baud() != baud)
@@ -81,7 +90,8 @@ int ir_send_start(const Remote *r, const RemoteButton *b, IrSendInfo *info)
 
     g_tx.t0 = sceKernelGetSystemTimeLow();
     int ret = queue(g_tx.frame, g_tx.frame_len, info);
-    for (int f = 1; f < remote_button_repeat(r, b) && ret == IR_SEND_OK; f++)
+    int total = remote_button_repeat(r, b) + g_extra_repeats;
+    for (int f = 1; f < total && ret == IR_SEND_OK; f++)
         ret = queue(g_tx.repeat, g_tx.repeat_len, info);
     return ret;
 }

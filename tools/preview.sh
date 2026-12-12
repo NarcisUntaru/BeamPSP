@@ -25,7 +25,7 @@ if [ ! -f "$FONTS/ltn0.pgf" ]; then
 fi
 
 mkdir -p "$GAME/remotes"
-rm -f "$GAME"/preview_*.bmp "$GAME/log.txt" "$GAME/remotes/learned.txt"
+rm -f "$GAME"/preview_*.bmp "$GAME/log.txt" "$GAME/remotes/learned.txt" "$GAME/settings.txt"
 cp build-preview/EBOOT.PBP "$GAME/"
 cp remotes/*.txt tests/fixtures/*.txt "$GAME/remotes/"
 

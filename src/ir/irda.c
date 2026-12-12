@@ -43,8 +43,13 @@ int irda_open(void)
 
 void irda_close(void)
 {
-    if (g_fd >= 0)
+    if (g_fd >= 0) {
+        /* Stop anything still queued so the LED does not stay busy. */
+        sceIoIoctl(g_fd, IRDA_IOCTL_ABORT_TX, NULL, 0, NULL, 0);
+        sceIoIoctl(g_fd, IRDA_IOCTL_FLUSH_RX, NULL, 0, NULL, 0);
         sceIoClose(g_fd);
+        log_printf("irda0: closed");
+    }
     g_fd = -1;
     g_baud = 0;
     if (g_module_loaded)

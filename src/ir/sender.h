@@ -32,6 +32,12 @@ int ir_send_finish(IrSendInfo *info);
 /* Single press: start + finish. */
 int ir_send_button(const Remote *r, const RemoteButton *b, IrSendInfo *info);
 
+/*
+ * Global send options (from the settings): extra repeat frames added to
+ * every press, and a carrier that overrides the remote's (0 = the remote's).
+ */
+void ir_send_set_options(int extra_repeats, int carrier_hz);
+
 /* Short English description of an IR_SEND_* code. */
 const char *ir_send_error_text(int code);
 
