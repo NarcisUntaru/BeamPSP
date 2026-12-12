@@ -1,0 +1,22 @@
+# LG TV (NEC, address 0x04) - untested, no LG TV available yet
+# Format: docs/remote-format.md
+
+name     = LG TV (untested)
+protocol = nec
+address  = 0x04
+
+[buttons]
+Power    = 0x08
+Input    = 0x0B
+Vol +    = 0x02
+Vol -    = 0x03
+Mute     = 0x09
+Ch +     = 0x00
+Ch -     = 0x01
+Up       = 0x40
+Down     = 0x41
+Left     = 0x07
+Right    = 0x06
+OK       = 0x44
+Back     = 0x28
+Settings = 0x43

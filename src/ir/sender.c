@@ -1,6 +1,7 @@
 #include "sender.h"
 #include "irda.h"
 #include "modulator.h"
+#include "encoders/nec.h"
 #include "encoders/samsung.h"
 #include "../util/log.h"
 
@@ -46,6 +47,14 @@ static int encode_frames(const RemoteButton *b, IrTiming *first, IrTiming *repea
         samsung_encode(first, (unsigned char)b->address, (unsigned char)b->command);
         *repeat = *first;
         return SAMSUNG_FRAME_PERIOD_US;
+    case PROTO_NEC:
+        nec_encode(first, (unsigned char)b->address, (unsigned char)b->command);
+        nec_encode_repeat(repeat);
+        return NEC_FRAME_PERIOD_US;
+    case PROTO_NECX:
+        necx_encode(first, b->address, (unsigned char)b->command);
+        nec_encode_repeat(repeat);
+        return NEC_FRAME_PERIOD_US;
     default:
         return 0;
     }

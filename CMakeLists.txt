@@ -10,6 +10,7 @@ add_executable(BeamPSP
     src/ir/modulator.c
     src/ir/protocol.c
     src/ir/sender.c
+    src/ir/encoders/nec.c
     src/ir/encoders/samsung.c
     src/storage/remote.c
     src/storage/library.c

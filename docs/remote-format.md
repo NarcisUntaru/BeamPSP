@@ -48,6 +48,10 @@ Everything before `[buttons]`.
 Everything after `[buttons]`, one button per line, in the order they are
 shown on screen. Max 64 buttons per remote, names up to 31 chars.
 
+While a button is held, the protocol's repeat frame is sent every frame
+period: the full frame for `samsung32` and `sony*`, the short repeat code
+for `nec` / `necx`.
+
 A button value has one of these forms:
 
 | Form | Meaning |
@@ -60,9 +64,9 @@ A button value has one of these forms:
 
 | Name        | Address bits | Command bits | Carrier | Default repeat | Status |
 |-------------|--------------|--------------|---------|----------------|--------|
-| `samsung32` | 8            | 8            | 38 kHz  | 3              | ✅ works |
-| `nec`       | 8            | 8            | 38 kHz  | 1 (+ repeat code) | planned |
-| `necx`      | 16           | 8            | 38 kHz  | 1 (+ repeat code) | planned |
+| `samsung32` | 8            | 8            | 38 kHz  | 3              | ✅ tested |
+| `nec`       | 8            | 8            | 38 kHz  | 1 (+ repeat code) | ✅ implemented, untested |
+| `necx`      | 16           | 8            | 38 kHz  | 1 (+ repeat code) | ✅ implemented, untested |
 | `sony12`    | 5            | 7            | 40 kHz  | 3              | planned |
 | `sony15`    | 8            | 7            | 40 kHz  | 3              | planned |
 | `sony20`    | 13           | 7            | 40 kHz  | 3              | planned |
