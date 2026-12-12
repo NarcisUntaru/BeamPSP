@@ -6,6 +6,7 @@ set(CMAKE_C_STANDARD 11)
 
 add_executable(BeamPSP
     src/main.c
+    src/ir/sircs.c
 )
 
 target_compile_options(BeamPSP PRIVATE -Wall -Wextra -O2)
@@ -15,6 +16,7 @@ target_link_libraries(BeamPSP PRIVATE
     pspdisplay
     pspge
     pspctrl
+    pspsircs
 )
 
 # Generate EBOOT.PBP (PARAM.SFO + stripped binary)

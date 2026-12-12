@@ -1,0 +1,21 @@
+#ifndef BEAMPSP_IR_SIRCS_H
+#define BEAMPSP_IR_SIRCS_H
+
+/* Sony SIRCS frame sizes supported by the PSP hardware. */
+enum {
+    SIRCS_12_BIT = 12, /* 7-bit command, 5-bit device  */
+    SIRCS_15_BIT = 15, /* 7-bit command, 8-bit device  */
+    SIRCS_20_BIT = 20  /* 7-bit command, 13-bit device */
+};
+
+/* Max device value for a given frame size. */
+int sircs_max_device(int bits);
+
+/*
+ * Send a SIRCS code through the PSP IR port.
+ * repeat: how many times the frame is transmitted (Sony devices want >= 3).
+ * Returns the sceSircsSend result (< 0 on error).
+ */
+int sircs_send(int bits, int device, int command, int repeat);
+
+#endif
