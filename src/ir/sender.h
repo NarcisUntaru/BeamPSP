@@ -13,12 +13,23 @@
 
 typedef struct {
     int carrier_hz;
-    int frames;
+    int frames;        /* frames sent so far, initial + held repeats */
     int bytes;
-    unsigned int ms;   /* wall time of the whole send */
-    int io_result;     /* raw irda_write_all result */
+    unsigned int ms;   /* wall time of the whole send (set by finish) */
+    int io_result;     /* last irda_write_all result */
 } IrSendInfo;
 
+/*
+ * A press is start -> continue (0+ times, while the button is held) ->
+ * finish. start queues the button's initial frames, continue queues one
+ * repeat frame (blocks only while the TX buffer is full, so calling it in
+ * a loop gives a gapless stream), finish waits until everything is sent.
+ */
+int ir_send_start(const Remote *r, const RemoteButton *b, IrSendInfo *info);
+int ir_send_continue(IrSendInfo *info);
+int ir_send_finish(IrSendInfo *info);
+
+/* Single press: start + finish. */
 int ir_send_button(const Remote *r, const RemoteButton *b, IrSendInfo *info);
 
 /* Short English description of an IR_SEND_* code. */

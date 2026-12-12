@@ -174,7 +174,7 @@ static void draw_buttons(const UiState *s)
         pspDebugScreenSetTextColor(COLOR_ERROR);
         printf("%d line(s) skipped, see log.txt\n", r->error_count);
     }
-    draw_footer(s, "CROSS send   CIRCLE back   LEFT/RIGHT page");
+    draw_footer(s, "CROSS send (hold to repeat)  CIRCLE back  LEFT/RIGHT page");
 }
 
 static void open_remote(UiState *s, const Library *lib)
@@ -186,7 +186,15 @@ static void open_remote(UiState *s, const Library *lib)
     log_printf("open remote '%s' (%s)", s->remote.name, lib->entries[s->remote_sel].file);
 }
 
-static void send_selected(UiState *s)
+static int cross_held(void)
+{
+    SceCtrlData pad;
+    sceCtrlPeekBufferPositive(&pad, 1);
+    return (pad.Buttons & PSP_CTRL_CROSS) != 0;
+}
+
+/* Send the selected button; keeps repeating while CROSS stays held. */
+static void send_selected(UiState *s, volatile int *running)
 {
     const RemoteButton *b = &s->remote.buttons[s->button_sel];
     char msg[96];
@@ -196,7 +204,20 @@ static void send_selected(UiState *s)
     printf("Sending '%s'...%30s", b->name, "");
 
     IrSendInfo info;
-    int ret = ir_send_button(&s->remote, b, &info);
+    int ret = ir_send_start(&s->remote, b, &info);
+    if (ret == IR_SEND_OK) {
+        while (*running && cross_held()) {
+            pspDebugScreenSetXY(0, 30);
+            printf("Holding '%s'... %d frames%20s", b->name, info.frames, "");
+            ret = ir_send_continue(&info);
+            if (ret != IR_SEND_OK)
+                break;
+        }
+        int fin = ir_send_finish(&info);
+        if (ret == IR_SEND_OK)
+            ret = fin;
+    }
+
     if (ret == IR_SEND_OK) {
         snprintf(msg, sizeof(msg), "Sent '%s'  (%d frames, %d kHz, %u ms)",
                  b->name, info.frames, info.carrier_hz / 1000, info.ms);
@@ -237,7 +258,7 @@ void ui_run(Library *lib, volatile int *running)
             if (pressed & PSP_CTRL_DOWN)  { move_selection(&s.button_sel, &s.button_top, n, 1); dirty = 1; }
             if (pressed & PSP_CTRL_LEFT)  { move_selection(&s.button_sel, &s.button_top, n, -LIST_ROWS); dirty = 1; }
             if (pressed & PSP_CTRL_RIGHT) { move_selection(&s.button_sel, &s.button_top, n, LIST_ROWS); dirty = 1; }
-            if ((pressed & PSP_CTRL_CROSS) && n > 0) { send_selected(&s); dirty = 1; }
+            if ((pressed & PSP_CTRL_CROSS) && n > 0) { send_selected(&s, running); dirty = 1; }
         }
 
         if (dirty) {
