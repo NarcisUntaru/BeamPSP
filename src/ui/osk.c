@@ -1,42 +1,13 @@
 #include "osk.h"
+#include "theme.h"
+#include "../gfx/gfx.h"
 #include "../util/log.h"
 
-#include <pspdebug.h>
-#include <pspdisplay.h>
-#include <pspgu.h>
 #include <pspkernel.h>
 #include <psputility.h>
 #include <string.h>
 
-#define BUF_WIDTH  512
-#define SCR_WIDTH  480
-#define SCR_HEIGHT 272
-#define FRAME_SIZE (BUF_WIDTH * SCR_HEIGHT * 4)
 #define TEXT_MAX   64
-
-static unsigned int __attribute__((aligned(16))) g_list[16384];
-
-/* The keyboard is drawn by the GE: set up a minimal double-buffered GU. */
-static void gu_setup(void)
-{
-    static int initialised = 0;
-    if (!initialised) {
-        sceGuInit();
-        initialised = 1;
-    }
-    sceGuStart(GU_DIRECT, g_list);
-    sceGuDrawBuffer(GU_PSM_8888, (void *)0, BUF_WIDTH);
-    sceGuDispBuffer(SCR_WIDTH, SCR_HEIGHT, (void *)FRAME_SIZE, BUF_WIDTH);
-    sceGuDepthBuffer((void *)(FRAME_SIZE * 2), BUF_WIDTH);
-    sceGuOffset(2048 - SCR_WIDTH / 2, 2048 - SCR_HEIGHT / 2);
-    sceGuViewport(2048, 2048, SCR_WIDTH, SCR_HEIGHT);
-    sceGuScissor(0, 0, SCR_WIDTH, SCR_HEIGHT);
-    sceGuEnable(GU_SCISSOR_TEST);
-    sceGuFinish();
-    sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
-    sceDisplayWaitVblankStart();
-    sceGuDisplay(GU_TRUE);
-}
 
 static void to_utf16(const char *in, unsigned short *out, int size)
 {
@@ -78,21 +49,16 @@ int osk_input(const char *title, const char *initial, char *out, int size,
     params.datacount = 1;
     params.data = &data;
 
-    gu_setup();
     int ret = sceUtilityOskInitStart(&params);
     if (ret < 0) {
         log_printf("osk init failed: 0x%08X", ret);
-        pspDebugScreenInit();
         return 0;
     }
 
     int done = 0;
     while (!done) {
-        sceGuStart(GU_DIRECT, g_list);
-        sceGuClearColor(0xFF000000);
-        sceGuClear(GU_COLOR_BUFFER_BIT);
-        sceGuFinish();
-        sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
+        gfx_begin(C_BG);
+        gfx_finish();
 
         switch (sceUtilityOskGetStatus()) {
         case PSP_UTILITY_DIALOG_VISIBLE:
@@ -109,12 +75,8 @@ int osk_input(const char *title, const char *initial, char *out, int size,
         }
         if (!*running && sceUtilityOskGetStatus() == PSP_UTILITY_DIALOG_VISIBLE)
             sceUtilityOskShutdownStart();
-        sceDisplayWaitVblankStart();
-        sceGuSwapBuffers();
+        gfx_present();
     }
-
-    /* Back to the debug screen (it draws straight into VRAM). */
-    pspDebugScreenInit();
 
     int len = 0;
     for (int i = 0; outtext[i] && len < size - 1; i++)

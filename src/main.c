@@ -7,8 +7,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "gfx/gfx.h"
 #include "ir/irda.h"
 #include "storage/library.h"
+#include "ui/theme.h"
 #include "ui/ui.h"
 #include "util/log.h"
 #include "version.h"
@@ -59,6 +61,27 @@ static void app_dir(int argc, char **argv, char *out, int size)
     out[slash - argv[0]] = '\0';
 }
 
+/* Shown when the firmware fonts cannot be loaded; waits for START. */
+static void font_error(void)
+{
+    pspDebugScreenInit();
+    pspDebugScreenPrintf("BeamPSP " BEAMPSP_VERSION "\n\n");
+    pspDebugScreenPrintf("Could not load the system font (flash0:/font/ltn0.pgf).\n");
+    pspDebugScreenPrintf("Check your firmware / CFW installation.\n\nPress START to exit.\n");
+    SceCtrlData pad;
+    do {
+        sceCtrlReadBufferPositive(&pad, 1);
+    } while (running && !(pad.Buttons & PSP_CTRL_START));
+}
+
+static void splash(const char *text)
+{
+    gfx_begin(C_BG);
+    gfx_text(FONT_BOLD, GFX_WIDTH / 2.0f, 126, 1.0f, C_ACCENT, ALIGN_CENTER, "BeamPSP");
+    gfx_text(FONT_REGULAR, GFX_WIDTH / 2.0f, 152, 0.6f, C_DIM, ALIGN_CENTER, text);
+    gfx_end();
+}
+
 int main(int argc, char **argv)
 {
     static Library lib;
@@ -66,7 +89,6 @@ int main(int argc, char **argv)
     char remotes_dir[LIBRARY_PATH_MAX + 16];
 
     setup_callbacks();
-    pspDebugScreenInit();
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_DIGITAL);
 
@@ -74,7 +96,14 @@ int main(int argc, char **argv)
     log_printf("BeamPSP " BEAMPSP_VERSION " started, firmware 0x%08X",
                (unsigned int)sceKernelDevkitVersion());
 
-    pspDebugScreenPrintf("BeamPSP " BEAMPSP_VERSION "\n\nLoading remotes...\n");
+    if (gfx_init() < 0) {
+        log_printf("system font missing");
+        font_error();
+        sceKernelExitGame();
+        return 0;
+    }
+
+    splash("Loading remotes...");
     app_dir(argc, argv, dir, sizeof(dir));
     snprintf(remotes_dir, sizeof(remotes_dir), "%s/remotes", dir);
     library_scan(&lib, remotes_dir);
@@ -83,6 +112,7 @@ int main(int argc, char **argv)
     ui_run(&lib, &running);
 
     irda_close();
+    gfx_shutdown();
     sceKernelExitGame();
     return 0;
 }

@@ -22,6 +22,7 @@ add_executable(BeamPSP
     src/storage/remote.c
     src/storage/library.c
     src/storage/learned.c
+    src/gfx/gfx.c
     src/ui/ui.c
     src/ui/osk.c
     src/util/log.c
@@ -31,6 +32,7 @@ add_executable(BeamPSP
 target_compile_options(BeamPSP PRIVATE -Wall -Wextra -O2)
 
 target_link_libraries(BeamPSP PRIVATE
+    intrafont
     pspdebug
     pspgu
     pspdisplay
