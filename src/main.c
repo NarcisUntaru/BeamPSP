@@ -10,7 +10,7 @@
 #include "ir/sircs.h"
 #include "util/log.h"
 
-PSP_MODULE_INFO("BeamPSP", PSP_MODULE_USER, 0, 4);
+PSP_MODULE_INFO("BeamPSP", PSP_MODULE_USER, 0, 5);
 PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU);
 
 #define printf pspDebugScreenPrintf
@@ -124,7 +124,7 @@ static void draw(const AppState *s)
     int values[FIELD_COUNT] = { s->bits, s->device, s->command, s->repeat };
 
     pspDebugScreenClear();
-    printf("BeamPSP v0.4 - SIRCS test\n");
+    printf("BeamPSP v0.5 - SIRCS test\n");
     printf("-------------------------\n\n");
     printf("SIRCS path: %s\n", sircs_path_name(sircs_path()));
     printf("Log: %s\n\n", LOG_PATH);
@@ -162,7 +162,7 @@ int main(void)
     load_preset(&s, 0);
 
     log_reset();
-    log_printf("BeamPSP v0.4 started");
+    log_printf("BeamPSP v0.5 started");
     sircs_init();
 
     SceCtrlData pad;

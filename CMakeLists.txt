@@ -8,6 +8,7 @@ add_executable(BeamPSP
     src/main.c
     src/ir/sircs.c
     src/util/log.c
+    src/diag/kmod.c
 )
 
 target_compile_options(BeamPSP PRIVATE -Wall -Wextra -O2)

@@ -1,5 +1,6 @@
 #include "sircs.h"
 #include "../util/log.h"
+#include "../diag/kmod.h"
 
 #include <pspkernel.h>
 #include <psptypes.h>
@@ -8,6 +9,7 @@
 #include <psputility_modules.h>
 #include <kubridge.h>
 #include <systemctrl.h>
+#include <stdio.h>
 #include <string.h>
 
 #define NID_SCE_SIRCS_SEND        0x71EEF62D
@@ -17,14 +19,8 @@ static SircsPath g_path = SIRCS_PATH_NONE;
 static u32 g_kernel_send = 0;
 static int g_irda_loaded = 0;
 
-/* Module/library names the SIRCS export might live under on 6.6x firmware. */
-static const char *const k_mod_names[] = {
-    "sceSIRCS_IrDA_Driver", "sceIrDA_Driver", "sceIrda_Driver",
-    "sceSIRCS_Driver", "sceSircs_Driver", "sceSircs", "sceIrDA",
-};
-static const char *const k_lib_names[] = {
-    "sceSircs", "sceSircs_driver", "sceSircs_Driver",
-};
+/* Modules whose full export tables get logged (IR related). */
+static const char *const k_verbose_mods[] = { "irda", "sircs" };
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 const char *sircs_path_name(SircsPath p)
@@ -50,45 +46,38 @@ int sircs_max_device(int bits)
     }
 }
 
-static void log_module_list(void)
+/* Load and start every flash0:/kd module whose name contains "sirc". */
+static void load_sircs_modules(void)
 {
-    SceUID ids[128];
-    int count = 0;
-    int ret = sceKernelGetModuleIdList(ids, sizeof(ids), &count);
-    log_printf("sceKernelGetModuleIdList: 0x%08X, count %d", ret, count);
-    if (ret < 0)
+    SceUID dir = sceIoDopen("flash0:/kd");
+    if (dir < 0)
         return;
 
-    for (int i = 0; i < count && i < COUNT(ids); i++) {
-        SceKernelModuleInfo info;
-        memset(&info, 0, sizeof(info));
-        info.size = sizeof(info);
-        int q = sceKernelQueryModuleInfo(ids[i], &info);
-        if (q >= 0)
-            log_printf("  mod 0x%08X: %s", ids[i], info.name);
-        else
-            log_printf("  mod 0x%08X: query error 0x%08X", ids[i], q);
+    SceIoDirent ent;
+    memset(&ent, 0, sizeof(ent));
+    while (sceIoDread(dir, &ent) > 0) {
+        if (strstr(ent.d_name, "sirc") || strstr(ent.d_name, "SIRC")) {
+            char path[300];
+            snprintf(path, sizeof(path), "flash0:/kd/%s", ent.d_name);
+            SceUID uid = kuKernelLoadModule(path, 0, NULL);
+            int status = 0;
+            int start = uid >= 0 ? sceKernelStartModule(uid, 0, NULL, &status, NULL) : -1;
+            log_printf("load %s: uid 0x%08X start 0x%08X", path, uid, start);
+        }
+        memset(&ent, 0, sizeof(ent));
     }
+    sceIoDclose(dir);
 }
 
 static void resolve_kernel_send(void)
 {
-    /* Large buffer: firmware SceModule is bigger than the SDK's struct. */
-    static u32 modbuf[256];
+    g_kernel_send = kmod_find_export(NID_SCE_SIRCS_SEND, k_verbose_mods, COUNT(k_verbose_mods));
+    if (g_kernel_send != 0)
+        return;
 
-    for (int m = 0; m < COUNT(k_mod_names); m++) {
-        int found = kuKernelFindModuleByName((char *)k_mod_names[m], (SceModule *)modbuf);
-        log_printf("kuKernelFindModuleByName(%s): 0x%08X", k_mod_names[m], found);
-
-        for (int l = 0; l < COUNT(k_lib_names); l++) {
-            u32 addr = sctrlHENFindFunction(k_mod_names[m], k_lib_names[l], NID_SCE_SIRCS_SEND);
-            if (addr != 0) {
-                log_printf("  FOUND %s/%s -> 0x%08X", k_mod_names[m], k_lib_names[l], (unsigned int)addr);
-                if (g_kernel_send == 0)
-                    g_kernel_send = addr;
-            }
-        }
-    }
+    log_printf("sceSircsSend not exported by any loaded module, trying flash0:/kd");
+    load_sircs_modules();
+    g_kernel_send = kmod_find_export(NID_SCE_SIRCS_SEND, k_verbose_mods, COUNT(k_verbose_mods));
 }
 
 static int send_frame(int bits, int device, int command, int repeat, SircsPath path)
@@ -119,7 +108,7 @@ SircsPath sircs_init(void)
     log_printf("sceUtilityLoadModule(IRDA): 0x%08X", ret);
     g_irda_loaded = (ret >= 0);
 
-    log_module_list();
+    kmod_log_dir("flash0:/kd");
 
     /* Probe the user import with an invalid frame size: nothing gets sent. */
     ret = send_frame(0, 0, 0, 1, SIRCS_PATH_USER);
@@ -128,10 +117,18 @@ SircsPath sircs_init(void)
         g_path = SIRCS_PATH_USER;
     } else {
         resolve_kernel_send();
+
+        /* Loading a module can link our user import after the fact. */
+        ret = send_frame(0, 0, 0, 1, SIRCS_PATH_USER);
+        log_printf("user sceSircsSend probe (again): 0x%08X", ret);
+        if ((u32)ret != ERR_LIBRARY_NOT_LINKED)
+            g_path = SIRCS_PATH_USER;
+
         if (g_kernel_send != 0) {
             ret = send_frame(0, 0, 0, 1, SIRCS_PATH_KERNEL);
             log_printf("kernel sceSircsSend probe: 0x%08X", ret);
-            g_path = SIRCS_PATH_KERNEL;
+            if (g_path == SIRCS_PATH_NONE)
+                g_path = SIRCS_PATH_KERNEL;
         }
     }
 
