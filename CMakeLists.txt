@@ -11,6 +11,8 @@ add_executable(BeamPSP
     src/ir/protocol.c
     src/ir/sender.c
     src/ir/encode.c
+    src/ir/capture.c
+    src/ir/irrx.c
     src/ir/encoders/nec.c
     src/ir/encoders/rc5.c
     src/ir/encoders/rc6.c

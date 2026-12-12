@@ -22,6 +22,14 @@ int irda_is_open(void);
 /* Standard baud rate through the driver (9600..115200). */
 int irda_set_baud(int baud);
 
+/* Baud rate the UART is currently set to (standard or custom), 0 = unknown. */
+int irda_current_baud(void);
+
+/* Receive side through the driver: bytes waiting, flush, read. */
+int irda_rx_count(void);
+int irda_flush_rx(void);
+int irda_read(void *buf, int len);
+
 /*
  * Any baud rate, by writing the UART divisor registers directly
  * (kernel call through ARK's kubridge). Returns 0 or < 0.

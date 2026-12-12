@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "../ir/irda.h"
+#include "../ir/irrx.h"
 #include "../ir/sender.h"
 #include "../util/log.h"
 #include "../version.h"
@@ -24,7 +25,10 @@
 #define REPEAT_DELAY   18  /* frames before a held D-pad repeats */
 #define REPEAT_RATE    4   /* frames between repeats */
 
-typedef enum { SCREEN_REMOTES, SCREEN_BUTTONS } Screen;
+typedef enum { SCREEN_REMOTES, SCREEN_BUTTONS, SCREEN_LEARN } Screen;
+
+#define LEARN_DIR         "ms0:/PSP/GAME/BeamPSP"
+#define LEARN_DURATION_US 3000000
 
 typedef struct {
     Screen screen;
@@ -33,6 +37,10 @@ typedef struct {
     Remote remote;            /* currently opened remote */
     char status[96];
     unsigned int status_color;
+    int learn_mode;           /* IrRxMode */
+    int learn_baud;           /* index into irrx bauds */
+    int learn_number;         /* captures taken this session */
+    IrRxCapture capture;      /* last capture */
 } UiState;
 
 typedef struct {
@@ -112,7 +120,7 @@ static void draw_remotes(const UiState *s, const Library *lib)
         printf("\nNo remotes found.\n\n");
         pspDebugScreenSetTextColor(COLOR_TEXT);
         printf("Put remote files (*.txt) in:\n  %s\n", lib->dir);
-        draw_footer(s, "START exit");
+        draw_footer(s, "TRIANGLE learn (test)   START exit");
         return;
     }
 
@@ -138,7 +146,7 @@ static void draw_remotes(const UiState *s, const Library *lib)
         if (e->errors > 1)
             printf("(+%d more, see log.txt)\n", e->errors - 1);
     }
-    draw_footer(s, "CROSS open   UP/DOWN select   START exit");
+    draw_footer(s, "CROSS open   UP/DOWN select   TRIANGLE learn (test)   START exit");
 }
 
 static void draw_buttons(const UiState *s)
@@ -179,6 +187,61 @@ static void draw_buttons(const UiState *s)
     pspDebugScreenSetTextColor(COLOR_TEXT);
     printf("IR pulse: %s  (SELECT to change)", irda_pulse_name(irda_pulse()));
     draw_footer(s, "CROSS send (hold to repeat)  CIRCLE back  LEFT/RIGHT page");
+}
+
+static void draw_learn(const UiState *s)
+{
+    const IrRxCapture *c = &s->capture;
+    draw_header("Learn (experimental)");
+
+    printf("Mode: %-16s (SQUARE to change)\n", irrx_mode_name((IrRxMode)s->learn_mode));
+    printf("Baud: %-16d (SELECT to change)\n\n", irrx_baud(s->learn_baud));
+    pspDebugScreenSetTextColor(COLOR_DIM);
+    printf("Press CROSS, then point a remote at the PSP's IR port\n");
+    printf("(top edge) and press one of its buttons within 3 s.\n\n");
+
+    if (s->learn_number == 0) {
+        draw_footer(s, "CROSS capture   SQUARE mode   SELECT baud   CIRCLE back");
+        return;
+    }
+
+    pspDebugScreenSetTextColor(COLOR_TITLE);
+    printf("Capture #%d: %s, %d baud\n", s->learn_number, irrx_mode_name(c->mode), c->baud);
+    pspDebugScreenSetTextColor(c->result < 0 ? COLOR_ERROR : COLOR_TEXT);
+    printf("result 0x%08X  events %d  dropped %d  bursts %d\n",
+           (unsigned int)c->result, c->count, c->dropped, c->bursts);
+    printf("errors FE %d PE %d BE %d OE %d   polls %d\n",
+           c->errors[0], c->errors[1], c->errors[2], c->errors[3], c->polls);
+    printf("timer %d us / systime %d us\n", c->timer_us, c->systime_us);
+    printf("first signal: %d durations (mark space ...)\n", c->timing.count);
+    for (int i = 0; i < c->timing.count && i < 88; i++)
+        printf("%6d%s", c->timing.us[i], i % 11 == 10 ? "\n" : "");
+    draw_footer(s, "CROSS capture   SQUARE mode   SELECT baud   CIRCLE back");
+}
+
+static void learn_capture(UiState *s)
+{
+    pspDebugScreenSetXY(0, 30);
+    pspDebugScreenSetTextColor(COLOR_SELECTED);
+    printf("Capturing... press a remote button NOW%30s", "");
+
+    int baud = irrx_baud(s->learn_baud);
+    int ret = irrx_capture((IrRxMode)s->learn_mode, baud, LEARN_DURATION_US, &s->capture);
+    s->learn_number++;
+
+    char path[64], msg[96];
+    snprintf(path, sizeof(path), LEARN_DIR "/capture_%02d.bin", s->learn_number);
+    int saved = irrx_save(&s->capture, path);
+
+    if (ret == -2)
+        set_status(s, COLOR_ERROR, "Hardware timer check failed, use driver mode");
+    else if (ret < 0)
+        set_status(s, COLOR_ERROR, "Capture failed, see log.txt");
+    else {
+        snprintf(msg, sizeof(msg), "Saved capture_%02d.bin%s", s->learn_number,
+                 saved < 0 ? " FAILED" : "");
+        set_status(s, s->capture.count ? COLOR_OK : COLOR_DIM, msg);
+    }
 }
 
 static void open_remote(UiState *s, const Library *lib)
@@ -251,6 +314,21 @@ void ui_run(Library *lib, volatile int *running)
             if (pressed & PSP_CTRL_UP)    { move_selection(&s.remote_sel, &s.remote_top, lib->count, -1); dirty = 1; }
             if (pressed & PSP_CTRL_DOWN)  { move_selection(&s.remote_sel, &s.remote_top, lib->count, 1); dirty = 1; }
             if ((pressed & PSP_CTRL_CROSS) && lib->count > 0) { open_remote(&s, lib); dirty = 1; }
+            if (pressed & PSP_CTRL_TRIANGLE) {
+                s.screen = SCREEN_LEARN;
+                set_status(&s, COLOR_DIM, "Learn mode test: results go to log.txt");
+                log_printf("learn screen");
+                dirty = 1;
+            }
+        } else if (s.screen == SCREEN_LEARN) {
+            if (pressed & PSP_CTRL_CIRCLE) {
+                s.screen = SCREEN_REMOTES;
+                set_status(&s, COLOR_DIM, "Pick a remote.");
+                dirty = 1;
+            }
+            if (pressed & PSP_CTRL_SQUARE) { s.learn_mode = (s.learn_mode + 1) % IRRX_MODE_COUNT; dirty = 1; }
+            if (pressed & PSP_CTRL_SELECT) { s.learn_baud = (s.learn_baud + 1) % irrx_baud_count(); dirty = 1; }
+            if (pressed & PSP_CTRL_CROSS)  { learn_capture(&s); in.old = 0xFFFFFFFF; dirty = 1; }
         } else {
             int n = s.remote.button_count;
             if (pressed & PSP_CTRL_CIRCLE) {
@@ -280,6 +358,8 @@ void ui_run(Library *lib, volatile int *running)
         if (dirty) {
             if (s.screen == SCREEN_REMOTES)
                 draw_remotes(&s, lib);
+            else if (s.screen == SCREEN_LEARN)
+                draw_learn(&s);
             else
                 draw_buttons(&s);
             dirty = 0;

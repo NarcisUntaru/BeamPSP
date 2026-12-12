@@ -9,9 +9,6 @@
 
 #define FRAME_BUF_SIZE 8192
 
-/* Carrier the UART is currently tuned for (0 = not set yet). */
-static int g_tuned_carrier = 0;
-
 /* RC5/RC6 toggle bit: flips on every new key press. */
 static int g_toggle = 0;
 
@@ -72,10 +69,10 @@ int ir_send_start(const Remote *r, const RemoteButton *b, IrSendInfo *info)
         return IR_SEND_UNSUPPORTED;
 
     info->carrier_hz = remote_button_carrier(r, b);
-    if (g_tuned_carrier != info->carrier_hz) {
-        int ret = irda_set_custom_baud(modulator_baud_for_carrier(info->carrier_hz));
-        g_tuned_carrier = ret >= 0 ? info->carrier_hz : 0;
-    }
+    /* Retune when the carrier changed or something else (learn mode) moved the baud. */
+    int baud = modulator_baud_for_carrier(info->carrier_hz);
+    if (irda_current_baud() != baud)
+        irda_set_custom_baud(baud);
 
     g_tx.frame_len = build(&frames.first, info->carrier_hz, frames.first_period_us, g_tx.frame);
     g_tx.repeat_len = build(&frames.repeat, info->carrier_hz, frames.repeat_period_us, g_tx.repeat);

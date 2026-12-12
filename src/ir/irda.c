@@ -7,16 +7,7 @@
 #include <kubridge.h>
 #include <string.h>
 
-/* PL011-style UART used for IrDA (see irda.h). */
-#define UART_BASE    0xBE540000
-#define UART_FR      0x18  /* flags: bit 3 = busy */
-#define UART_IBRD    0x24  /* integer baud divisor */
-#define UART_FBRD    0x28  /* fractional baud divisor (1/64) */
-#define UART_LCR_H   0x2C  /* line control, rewrite to latch divisors */
-#define UART_CR      0x30  /* control: bit 0 = enable */
-#define UART_ILPR    0x20  /* IrDA low-power divisor */
-#define UART_CR_SIRLP 0x04 /* CR: IrDA SIR low-power mode */
-#define UART_CLOCK   24000000
+#include "uart_regs.h"
 
 static SceUID g_fd = -1;
 static int g_module_loaded = 0;
@@ -27,7 +18,8 @@ static int g_tx_capacity = 0;
  */
 #define DEFAULT_PULSE 4
 static int g_pulse = DEFAULT_PULSE; /* index into k_pulses */
-static int g_baud = 0;  /* custom baud currently set, 0 = none */
+static int configure(u32 ibrd, u32 fbrd);
+static int g_baud = 0;  /* baud the UART is set to (standard or custom), 0 = unknown */
 
 
 int irda_open(void)
@@ -69,7 +61,39 @@ int irda_set_baud(int baud)
 {
     if (g_fd < 0)
         return g_fd;
-    return sceIoIoctl(g_fd, IRDA_IOCTL_SET_BAUD, &baud, sizeof(baud), NULL, 0);
+    int ret = sceIoIoctl(g_fd, IRDA_IOCTL_SET_BAUD, &baud, sizeof(baud), NULL, 0);
+    g_baud = ret >= 0 ? baud : 0;
+    if (ret >= 0)
+        configure(0, 0); /* the driver resets the pulse width */
+    return ret;
+}
+
+int irda_current_baud(void)
+{
+    return g_baud;
+}
+
+int irda_rx_count(void)
+{
+    if (g_fd < 0)
+        return g_fd;
+    int n = 0;
+    int ret = sceIoIoctl(g_fd, IRDA_IOCTL_GET_RX_COUNT, NULL, 0, &n, sizeof(n));
+    return ret < 0 ? ret : n;
+}
+
+int irda_flush_rx(void)
+{
+    if (g_fd < 0)
+        return g_fd;
+    return sceIoIoctl(g_fd, IRDA_IOCTL_FLUSH_RX, NULL, 0, NULL, 0);
+}
+
+int irda_read(void *buf, int len)
+{
+    if (g_fd < 0)
+        return g_fd;
+    return sceIoRead(g_fd, buf, len);
 }
 
 /*
@@ -152,7 +176,8 @@ int irda_set_custom_baud(int baud)
         return -1;
 
     /* Let the driver set up its own state first (closest standard rate). */
-    irda_set_baud(115200);
+    int std = 115200;
+    sceIoIoctl(g_fd, IRDA_IOCTL_SET_BAUD, &std, sizeof(std), NULL, 0);
 
     /* Same math as the driver: divisor = clock / (16 * baud), in 1/64 steps. */
     u32 div64 = (u32)(((u64)UART_CLOCK * 4 + baud / 2) / baud);

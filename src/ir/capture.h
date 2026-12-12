@@ -1,0 +1,46 @@
+#ifndef BEAMPSP_IR_CAPTURE_H
+#define BEAMPSP_IR_CAPTURE_H
+
+#include "timing.h"
+
+/*
+ * IR learn, step 1: turning received UART bytes back into marks/spaces.
+ *
+ * In IrDA SIR mode every light pulse looks like a 0 bit to the receiver.
+ * While a remote sends a mark (a burst of carrier pulses) the UART keeps
+ * seeing start bits, so bytes arrive back to back; during a space nothing
+ * arrives. The byte values are noise, only their arrival times matter.
+ */
+
+typedef struct {
+    unsigned int t_us;  /* arrival time, relative to the capture start */
+    unsigned int data;  /* UART DR: byte in bits 0-7, error flags in 8-11 */
+} IrRxEvent;
+
+#define IR_RX_ERR_FRAMING 0x100
+#define IR_RX_ERR_PARITY  0x200
+#define IR_RX_ERR_BREAK   0x400
+#define IR_RX_ERR_OVERRUN 0x800
+
+/* Duration of one UART character (start + 8 data + stop) in microseconds. */
+int ir_capture_byte_us(int baud);
+
+/*
+ * Group events into bursts: two bytes belong to the same mark when they
+ * arrive at most `max_gap_us` apart (0 = default for the baud rate).
+ * Writes the mark/space durations of the first signal into `out` and
+ * returns the number of bursts found in the whole capture.
+ *
+ * A byte is timestamped when it is complete, so the mark started about one
+ * byte before the first timestamp and ended somewhere inside the last byte:
+ * mark = last - first + byte/2, space = next first - last - byte/2.
+ *
+ * The signal stops at the first space longer than `end_gap_us` (0 = 20 ms).
+ */
+int ir_capture_reconstruct(const IrRxEvent *ev, int count, int baud,
+                           int max_gap_us, int end_gap_us, IrTiming *out);
+
+/* Count events carrying each UART error flag (out[0..3] = FE, PE, BE, OE). */
+void ir_capture_error_counts(const IrRxEvent *ev, int count, int out[4]);
+
+#endif
