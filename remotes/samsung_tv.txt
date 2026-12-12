@@ -1,0 +1,39 @@
+# Samsung TV (most models use address 0x07)
+# Format: docs/remote-format.md
+
+name     = Samsung TV
+protocol = samsung32
+address  = 0x07
+
+[buttons]
+Power    = 0x02
+Source   = 0x01
+Vol +    = 0x07
+Vol -    = 0x0B
+Mute     = 0x0F
+Ch +     = 0x12
+Ch -     = 0x10
+Menu     = 0x1A
+Up       = 0x60
+Down     = 0x61
+Left     = 0x65
+Right    = 0x62
+OK       = 0x68
+Return   = 0x58
+Exit     = 0x2D
+Info     = 0x1F
+Guide    = 0x4F
+Tools    = 0x4B
+1        = 0x04
+2        = 0x05
+3        = 0x06
+4        = 0x08
+5        = 0x09
+6        = 0x0A
+7        = 0x0C
+8        = 0x0D
+9        = 0x0E
+0        = 0x11
+Play     = 0x47
+Pause    = 0x4A
+Stop     = 0x46

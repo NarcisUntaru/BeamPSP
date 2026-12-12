@@ -1,0 +1,79 @@
+# BeamPSP remote file format
+
+One remote (device) per file. Files live on the memory stick in
+`ms0:/PSP/GAME/BeamPSP/remotes/` and must end in `.txt`.
+Remotes are listed in alphabetical order of file name.
+
+## Example
+
+```ini
+# Samsung TV
+name     = Samsung TV
+protocol = samsung32
+address  = 0x07
+
+[buttons]
+Power  = 0x02
+Vol +  = 0x07
+Vol -  = 0x0B
+Input  = nec 0x04 0x08          # different protocol for one button
+Light  = raw 38000 9000 4500 560 560 560 1690 560
+```
+
+## Syntax
+
+- Plain ASCII text, one statement per line. Line endings `\n` or `\r\n`.
+- `#` starts a comment, either on its own line or after a value.
+- Blank lines are ignored.
+- Statements are `key = value`. Spaces around `=` and at the ends of the
+  key and value are ignored; spaces *inside* a key are kept (`Vol +`).
+- Keys in the header are case-insensitive. Button names are shown exactly
+  as written.
+- Numbers are decimal (`7`) or hexadecimal (`0x07`).
+
+## Header
+
+Everything before `[buttons]`.
+
+| Key        | Required | Meaning |
+|------------|----------|---------|
+| `name`     | yes      | Name shown in the remote list (max 31 chars). |
+| `protocol` | yes      | Default protocol for the buttons (see below). |
+| `address`  | depends  | Default device address. Required by every protocol except `raw`. |
+| `carrier`  | no       | Carrier frequency in Hz. Defaults to the protocol's own value. |
+| `repeat`   | no       | Frames sent per button press, 1–10. Defaults to the protocol's own value. |
+
+## Buttons
+
+Everything after `[buttons]`, one button per line, in the order they are
+shown on screen. Max 64 buttons per remote, names up to 31 chars.
+
+A button value has one of these forms:
+
+| Form | Meaning |
+|------|---------|
+| `Name = <command>` | Default protocol and address from the header. |
+| `Name = <protocol> <address> <command>` | Own protocol and address. |
+| `Name = raw <carrier> <mark> <space> <mark> ...` | Raw mark/space durations in µs, starting with a mark. Max 256 durations. |
+
+## Protocols
+
+| Name        | Address bits | Command bits | Carrier | Default repeat | Status |
+|-------------|--------------|--------------|---------|----------------|--------|
+| `samsung32` | 8            | 8            | 38 kHz  | 3              | ✅ works |
+| `nec`       | 8            | 8            | 38 kHz  | 1 (+ repeat code) | planned |
+| `necx`      | 16           | 8            | 38 kHz  | 1 (+ repeat code) | planned |
+| `sony12`    | 5            | 7            | 40 kHz  | 3              | planned |
+| `sony15`    | 8            | 7            | 40 kHz  | 3              | planned |
+| `sony20`    | 13           | 7            | 40 kHz  | 3              | planned |
+| `rc5`       | 5            | 6 (7 ext.)   | 36 kHz  | 1              | planned |
+| `rc6`       | 8            | 8            | 36 kHz  | 1              | planned |
+| `raw`       | —            | —            | given   | 1              | planned |
+
+Planned later: `pronto` (Pronto HEX).
+
+## Errors
+
+A file with errors is still listed: bad lines are skipped, and the remote
+shows a warning with the first error's line number. Details go to
+`ms0:/PSP/GAME/BeamPSP/log.txt`.
