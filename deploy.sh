@@ -28,3 +28,8 @@ find "$DEST" -name '._*' -delete 2>/dev/null || true
 sync
 
 echo "Deployed to $DEST/EBOOT.PBP"
+
+# Eject so the card can be pulled out right away. Set NO_EJECT=1 to skip.
+if [ "${NO_EJECT:-0}" != "1" ]; then
+    diskutil eject "$PSP_VOLUME" >/dev/null && echo "Ejected $PSP_VOLUME"
+fi
