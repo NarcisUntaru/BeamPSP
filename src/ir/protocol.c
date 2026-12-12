@@ -7,12 +7,12 @@ static const IrProtocolInfo k_protocols[PROTO_COUNT] = {
     [PROTO_SAMSUNG32] = { "samsung32", 0xFF,   0xFF, 38000, 3, 1 },
     [PROTO_NEC]       = { "nec",       0xFF,   0xFF, 38000, 1, 1 },
     [PROTO_NECX]      = { "necx",      0xFFFF, 0xFF, 38000, 1, 1 },
-    [PROTO_SONY12]    = { "sony12",    0x1F,   0x7F, 40000, 3, 0 },
-    [PROTO_SONY15]    = { "sony15",    0xFF,   0x7F, 40000, 3, 0 },
-    [PROTO_SONY20]    = { "sony20",    0x1FFF, 0x7F, 40000, 3, 0 },
-    [PROTO_RC5]       = { "rc5",       0x1F,   0x7F, 36000, 1, 0 },
-    [PROTO_RC6]       = { "rc6",       0xFF,   0xFF, 36000, 1, 0 },
-    [PROTO_RAW]       = { "raw",       0,      0,    38000, 1, 0 },
+    [PROTO_SONY12]    = { "sony12",    0x1F,   0x7F, 40000, 3, 1 },
+    [PROTO_SONY15]    = { "sony15",    0xFF,   0x7F, 40000, 3, 1 },
+    [PROTO_SONY20]    = { "sony20",    0x1FFF, 0x7F, 40000, 3, 1 },
+    [PROTO_RC5]       = { "rc5",       0x1F,   0x7F, 36000, 1, 1 },
+    [PROTO_RC6]       = { "rc6",       0xFF,   0xFF, 36000, 1, 1 },
+    [PROTO_RAW]       = { "raw",       0,      0,    38000, 1, 1 },
 };
 
 const IrProtocolInfo *ir_protocol_info(IrProtocol p)

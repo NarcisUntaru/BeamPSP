@@ -1,8 +1,7 @@
 #include "sender.h"
 #include "irda.h"
 #include "modulator.h"
-#include "encoders/nec.h"
-#include "encoders/samsung.h"
+#include "encode.h"
 #include "../util/log.h"
 
 #include <pspkernel.h>
@@ -12,6 +11,9 @@
 
 /* Carrier the UART is currently tuned for (0 = not set yet). */
 static int g_tuned_carrier = 0;
+
+/* RC5/RC6 toggle bit: flips on every new key press. */
+static int g_toggle = 0;
 
 /* State of the press in progress. */
 static struct {
@@ -32,31 +34,6 @@ const char *ir_send_error_text(int code)
     case IR_SEND_TOO_LONG:    return "signal too long";
     case IR_SEND_IO_ERROR:    return "IR write failed";
     default:                  return "unknown error";
-    }
-}
-
-/*
- * Encode the first frame and the repeat frame of a button.
- * Returns the frame period in us, or 0 if the protocol is unsupported.
- */
-static int encode_frames(const RemoteButton *b, IrTiming *first, IrTiming *repeat)
-{
-    switch (b->protocol) {
-    case PROTO_SAMSUNG32:
-        /* Samsung repeats the full frame while a key is held. */
-        samsung_encode(first, (unsigned char)b->address, (unsigned char)b->command);
-        *repeat = *first;
-        return SAMSUNG_FRAME_PERIOD_US;
-    case PROTO_NEC:
-        nec_encode(first, (unsigned char)b->address, (unsigned char)b->command);
-        nec_encode_repeat(repeat);
-        return NEC_FRAME_PERIOD_US;
-    case PROTO_NECX:
-        necx_encode(first, b->address, (unsigned char)b->command);
-        nec_encode_repeat(repeat);
-        return NEC_FRAME_PERIOD_US;
-    default:
-        return 0;
     }
 }
 
@@ -90,7 +67,8 @@ int ir_send_start(const Remote *r, const RemoteButton *b, IrSendInfo *info)
     if (!irda_is_open())
         return IR_SEND_NOT_OPEN;
 
-    int period_us = encode_frames(b, &first, &repeat);
+    g_toggle ^= 1;
+    int period_us = ir_encode_button(r, b, g_toggle, &first, &repeat);
     if (period_us == 0)
         return IR_SEND_UNSUPPORTED;
 

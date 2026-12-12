@@ -10,5 +10,5 @@ colour   = red                 # unknown key
 Power (works) = 0x02
 Bad hex       = 0x1G           # bad command
 Too big       = 0x100          # command over 8 bits
-NEC button    = nec 0x04 0x08  # valid, but NEC is not implemented yet
-Raw button    = raw 38000 9000 4500 560
+NEC button    = nec 0x04 0x08  # valid, other protocol
+Raw button    = raw 38000 9000 4500 560  # valid raw signal

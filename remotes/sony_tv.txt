@@ -1,0 +1,25 @@
+# Sony TV (SIRCS 12-bit, device 1) - untested, no Sony TV available yet
+# Format: docs/remote-format.md
+
+name     = Sony TV (untested)
+protocol = sony12
+address  = 1
+
+[buttons]
+Power    = 21
+Input    = 37
+Vol +    = 18
+Vol -    = 19
+Mute     = 20
+Ch +     = 16
+Ch -     = 17
+1        = 0
+2        = 1
+3        = 2
+4        = 3
+5        = 4
+6        = 5
+7        = 6
+8        = 7
+9        = 8
+0        = 9

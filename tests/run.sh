@@ -10,7 +10,8 @@ CFLAGS=(-std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -Isrc -It
 cc "${CFLAGS[@]}" -o "$OUT/test_remote" \
     tests/test_remote.c src/storage/remote.c src/ir/protocol.c
 cc "${CFLAGS[@]}" -o "$OUT/test_encoders" \
-    tests/test_encoders.c src/ir/encoders/nec.c src/ir/encoders/samsung.c src/ir/modulator.c
+    tests/test_encoders.c src/ir/encode.c src/ir/encoders/*.c src/ir/modulator.c \
+    src/storage/remote.c src/ir/protocol.c
 
 echo "== test_remote";   "$OUT/test_remote" remotes/samsung_tv.txt
 echo "== test_encoders"; "$OUT/test_encoders"

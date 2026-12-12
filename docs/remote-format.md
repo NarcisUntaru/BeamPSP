@@ -49,8 +49,10 @@ Everything after `[buttons]`, one button per line, in the order they are
 shown on screen. Max 64 buttons per remote, names up to 31 chars.
 
 While a button is held, the protocol's repeat frame is sent every frame
-period: the full frame for `samsung32` and `sony*`, the short repeat code
-for `nec` / `necx`.
+period: the full frame for `samsung32`, `sony*`, `rc5`, `rc6` and `raw`,
+the short repeat code for `nec` / `necx`. For `rc5` / `rc6` the toggle bit
+flips on every new press and stays the same while the button is held.
+A `raw` signal is repeated after 40 ms of silence.
 
 A button value has one of these forms:
 
@@ -67,12 +69,12 @@ A button value has one of these forms:
 | `samsung32` | 8            | 8            | 38 kHz  | 3              | ✅ tested |
 | `nec`       | 8            | 8            | 38 kHz  | 1 (+ repeat code) | ✅ implemented, untested |
 | `necx`      | 16           | 8            | 38 kHz  | 1 (+ repeat code) | ✅ implemented, untested |
-| `sony12`    | 5            | 7            | 40 kHz  | 3              | planned |
-| `sony15`    | 8            | 7            | 40 kHz  | 3              | planned |
-| `sony20`    | 13           | 7            | 40 kHz  | 3              | planned |
-| `rc5`       | 5            | 6 (7 ext.)   | 36 kHz  | 1              | planned |
-| `rc6`       | 8            | 8            | 36 kHz  | 1              | planned |
-| `raw`       | —            | —            | given   | 1              | planned |
+| `sony12`    | 5            | 7            | 40 kHz  | 3              | ✅ implemented, untested |
+| `sony15`    | 8            | 7            | 40 kHz  | 3              | ✅ implemented, untested |
+| `sony20`    | 13 (5 device + 8 extended) | 7 | 40 kHz  | 3              | ✅ implemented, untested |
+| `rc5`       | 5            | 6 (7 ext.)   | 36 kHz  | 1              | ✅ implemented, untested |
+| `rc6`       | 8            | 8            | 36 kHz  | 1              | ✅ implemented, untested |
+| `raw`       | —            | —            | given   | 1              | ✅ implemented, untested |
 
 Planned later: `pronto` (Pronto HEX).
 
