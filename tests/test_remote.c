@@ -158,6 +158,16 @@ static void test_errors(void)
     expect_button_error("B = raw 1000 500", "carrier");
     expect_button_error("B = raw 38000 500 0", "bad raw duration");
 
+    expect_button_error("B = pronto 0000 006D", "too short");
+    expect_button_error("B = pronto 0000 006D 0001 0000 0156", "length mismatch");
+    expect_button_error("B = pronto 0000 006D 0001 0000 156 00AB", "4 hex digits");
+    expect_button_error("B = pronto 0000 0000 0001 0000 0156 00AB", "frequency is 0");
+    expect_button_error("B = pronto 0100 006D 0001 0000 0156 00AB", "not supported");
+    expect_button_error("B = pronto 0000 006D 0000 0000", "no bursts");
+    expect_button_error("B = pronto 0000 006D 0001 0000 0156 0000", "length 0");
+    expect_button_error("B = pronto 5000 0073 0000 0001 0020 000C", "too big");
+    expect_button_error("B = pronto 5000 0073 0001 0000 0000 000C", "must be");
+
     /* Too many buttons. */
     char big[8192];
     int len = snprintf(big, sizeof(big), "%s", k_header);

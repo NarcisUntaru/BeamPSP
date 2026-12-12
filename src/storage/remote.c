@@ -10,7 +10,7 @@
 #define CARRIER_MAX 60000
 #define REPEAT_MIN  1
 #define REPEAT_MAX  10
-#define MAX_TOKENS  (REMOTE_RAW_MAX + 3)
+#define MAX_TOKENS  (REMOTE_RAW_MAX * 2 + 8)  /* Pronto: header + once + repeat */
 
 typedef enum { SECTION_HEADER, SECTION_BUTTONS, SECTION_UNKNOWN } Section;
 
@@ -166,6 +166,130 @@ static void parse_raw_button(Remote *r, int line, RemoteButton *b, char **tok, i
     r->button_count++;
 }
 
+/* Exactly four hex digits, as in Pronto codes. */
+static int parse_hex4(const char *s, unsigned int *out)
+{
+    unsigned int v = 0;
+    for (int i = 0; i < 4; i++) {
+        char c = s[i];
+        int d;
+        if (c >= '0' && c <= '9')
+            d = c - '0';
+        else if (c >= 'a' && c <= 'f')
+            d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F')
+            d = c - 'A' + 10;
+        else
+            return 0;
+        v = (v << 4) | (unsigned int)d;
+    }
+    if (s[4] != '\0')
+        return 0;
+    *out = v;
+    return 1;
+}
+
+/* Pronto carrier cycles -> us for frequency code `freq` (period = freq * 0.241246 us). */
+static int pronto_us(unsigned int cycles, unsigned int freq)
+{
+    return (int)(((unsigned long long)cycles * freq * 241246ULL + 500000ULL) / 1000000ULL);
+}
+
+/*
+ * pronto <words...>: 0000 (learned, -> raw with once/repeat sequences),
+ * 5000 (RC5) and 5001 (RC6 mode 0).
+ */
+static void parse_pronto_button(Remote *r, int line, RemoteButton *b, char **tok, int n)
+{
+    static unsigned int w[MAX_TOKENS];
+    int count = n - 1;
+
+    if (count < 4) {
+        add_error(r, line, "pronto code too short");
+        return;
+    }
+    for (int i = 0; i < count; i++) {
+        if (!parse_hex4(tok[1 + i], &w[i])) {
+            add_error(r, line, "bad pronto word '%s' (need 4 hex digits)", tok[1 + i]);
+            return;
+        }
+    }
+
+    unsigned int type = w[0], freq = w[1], once = w[2], rep = w[3];
+    if (freq == 0) {
+        add_error(r, line, "pronto frequency is 0");
+        return;
+    }
+    int carrier = (int)((4145146UL + freq / 2) / freq);
+
+    if (type == 0x5000 || type == 0x5001) {
+        /* Philips codes: system (address) and command after the header. */
+        if (count != 6 || once != 0 || rep != 1) {
+            add_error(r, line, "pronto %04X must be: %04X freq 0000 0001 system command", type, type);
+            return;
+        }
+        IrProtocol p = type == 0x5000 ? PROTO_RC5 : PROTO_RC6;
+        if (!check_range(r, line, p, w[4], w[5]))
+            return;
+        b->protocol = p;
+        b->address = w[4];
+        b->command = w[5];
+        r->button_count++;
+        return;
+    }
+    if (type != 0x0000) {
+        add_error(r, line, "pronto type %04X not supported (only 0000, 5000, 5001)", type);
+        return;
+    }
+
+    if (count != 4 + 2 * (int)(once + rep)) {
+        add_error(r, line, "pronto length mismatch: header says %u+%u pairs, got %d words",
+                  once, rep, count - 4);
+        return;
+    }
+    if (once + rep == 0) {
+        add_error(r, line, "pronto code has no bursts");
+        return;
+    }
+    if (carrier < CARRIER_MIN || carrier > CARRIER_MAX) {
+        add_error(r, line, "pronto carrier %d Hz out of range", carrier);
+        return;
+    }
+    if ((int)once * 2 > REMOTE_RAW_MAX || (int)rep * 2 > REMOTE_RAW_MAX) {
+        add_error(r, line, "pronto sequence longer than %d durations", REMOTE_RAW_MAX);
+        return;
+    }
+    if (r->raw_used + 2 * (int)(once + rep) > REMOTE_RAW_POOL) {
+        add_error(r, line, "too many raw durations in this file");
+        return;
+    }
+    for (int i = 4; i < count; i++) {
+        if (w[i] == 0) {
+            add_error(r, line, "pronto burst of length 0");
+            return;
+        }
+    }
+
+    int base = r->raw_used;
+    for (int i = 4; i < count; i++)
+        r->raw_pool[base + i - 4] = pronto_us(w[i], freq);
+
+    b->protocol = PROTO_RAW;
+    b->carrier_hz = carrier;
+    if (once > 0) {
+        b->raw_offset = base;
+        b->raw_count = 2 * (int)once;
+        b->raw_repeat_offset = base + 2 * (int)once;
+        b->raw_repeat_count = 2 * (int)rep;
+    } else {
+        /* Only a repeat sequence: send it for the first frame too. */
+        b->raw_offset = base;
+        b->raw_count = 2 * (int)rep;
+    }
+    r->raw_used += 2 * (int)(once + rep);
+    r->button_count++;
+}
+
 static void parse_button_line(Remote *r, int line, const char *name, char *value)
 {
     if (r->button_count >= REMOTE_MAX_BUTTONS) {
@@ -196,6 +320,10 @@ static void parse_button_line(Remote *r, int line, const char *name, char *value
 
     if (n >= 2 && equals_nocase(tok[0], "raw")) {
         parse_raw_button(r, line, b, tok, n);
+        return;
+    }
+    if (n >= 2 && equals_nocase(tok[0], "pronto")) {
+        parse_pronto_button(r, line, b, tok, n);
         return;
     }
 
@@ -299,7 +427,7 @@ int remote_parse(Remote *r, const char *text, int len)
 {
     memset(r, 0, sizeof(*r));
     Section section = SECTION_HEADER;
-    char buf[REMOTE_LINE_MAX];
+    static char buf[REMOTE_LINE_MAX];
     int line = 0;
     int pos = 0;
 

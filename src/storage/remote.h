@@ -9,20 +9,22 @@
  */
 #define REMOTE_NAME_MAX    32   /* including the terminating NUL */
 #define REMOTE_MAX_BUTTONS 64
-#define REMOTE_RAW_MAX     256  /* durations per raw button */
-#define REMOTE_RAW_POOL    4096 /* durations for all raw buttons of a remote */
+#define REMOTE_RAW_MAX     256  /* durations per raw frame */
+#define REMOTE_RAW_POOL    16384 /* durations for all raw buttons of a remote */
 #define REMOTE_MAX_ERRORS  8
-#define REMOTE_LINE_MAX    512
-#define REMOTE_FILE_MAX    (64 * 1024)
+#define REMOTE_LINE_MAX    4096 /* long enough for big Pronto codes */
+#define REMOTE_FILE_MAX    (256 * 1024)
 
 typedef struct {
     char name[REMOTE_NAME_MAX];
     IrProtocol protocol;
     unsigned int address;
     unsigned int command;
-    int carrier_hz;  /* raw only */
-    int raw_offset;  /* raw only: index into Remote.raw_pool */
-    int raw_count;   /* raw only */
+    int carrier_hz;         /* raw only */
+    int raw_offset;         /* raw only: first frame, index into Remote.raw_pool */
+    int raw_count;          /* raw only */
+    int raw_repeat_offset;  /* raw only: frame repeated while held (Pronto) */
+    int raw_repeat_count;   /* raw only, 0 = repeat the first frame */
 } RemoteButton;
 
 typedef struct {

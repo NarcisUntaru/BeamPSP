@@ -60,7 +60,7 @@ static int queue(const unsigned char *data, int len, IrSendInfo *info)
 
 int ir_send_start(const Remote *r, const RemoteButton *b, IrSendInfo *info)
 {
-    static IrTiming first, repeat;
+    static IrFrames frames;
 
     memset(info, 0, sizeof(*info));
     g_tx.button = b;
@@ -68,8 +68,7 @@ int ir_send_start(const Remote *r, const RemoteButton *b, IrSendInfo *info)
         return IR_SEND_NOT_OPEN;
 
     g_toggle ^= 1;
-    int period_us = ir_encode_button(r, b, g_toggle, &first, &repeat);
-    if (period_us == 0)
+    if (!ir_encode_button(r, b, g_toggle, &frames))
         return IR_SEND_UNSUPPORTED;
 
     info->carrier_hz = remote_button_carrier(r, b);
@@ -78,8 +77,8 @@ int ir_send_start(const Remote *r, const RemoteButton *b, IrSendInfo *info)
         g_tuned_carrier = ret >= 0 ? info->carrier_hz : 0;
     }
 
-    g_tx.frame_len = build(&first, info->carrier_hz, period_us, g_tx.frame);
-    g_tx.repeat_len = build(&repeat, info->carrier_hz, period_us, g_tx.repeat);
+    g_tx.frame_len = build(&frames.first, info->carrier_hz, frames.first_period_us, g_tx.frame);
+    g_tx.repeat_len = build(&frames.repeat, info->carrier_hz, frames.repeat_period_us, g_tx.repeat);
     if (g_tx.frame_len < 0 || g_tx.repeat_len < 0)
         return IR_SEND_TOO_LONG;
 

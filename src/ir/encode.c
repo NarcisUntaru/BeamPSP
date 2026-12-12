@@ -5,70 +5,82 @@
 #include "encoders/samsung.h"
 #include "encoders/sony.h"
 
-static int total_us(const IrTiming *t)
+/*
+ * Raw durations -> timing. If the signal ends with a space, that space is
+ * the gap before the next frame; otherwise RAW_MIN_GAP_US is used.
+ * Returns the period (start to start) in us.
+ */
+static int encode_raw(const Remote *r, int offset, int count, IrTiming *t)
 {
-    int sum = 0;
-    for (int i = 0; i < t->count; i++)
-        sum += t->us[i];
-    return sum;
-}
-
-static int encode_raw(const Remote *r, const RemoteButton *b, IrTiming *t)
-{
+    int total = 0;
     ir_timing_clear(t);
-    for (int i = 0; i < b->raw_count && i < IR_MAX_DURATIONS; i++)
-        ir_timing_add(t, (i % 2) == 0, r->raw_pool[b->raw_offset + i]);
-    /* A trailing space is just silence. */
-    if (t->count % 2 == 0 && t->count > 0)
-        t->count--;
-    return total_us(t) + RAW_MIN_GAP_US;
+    for (int i = 0; i < count && i < IR_MAX_DURATIONS; i++) {
+        int us = r->raw_pool[offset + i];
+        ir_timing_add(t, (i % 2) == 0, us);
+        total += us;
+    }
+    if (t->count % 2 == 0 && t->count > 0) {
+        t->count--;  /* the trailing space becomes the gap */
+        return total;
+    }
+    return total + RAW_MIN_GAP_US;
 }
 
-int ir_encode_button(const Remote *r, const RemoteButton *b, int toggle,
-                     IrTiming *first, IrTiming *repeat)
+/* Same frame and period for the first press and while held. */
+static int same(IrFrames *f, int period)
 {
-    int period;
+    f->repeat = f->first;
+    f->first_period_us = period;
+    f->repeat_period_us = period;
+    return 1;
+}
+
+int ir_encode_button(const Remote *r, const RemoteButton *b, int toggle, IrFrames *f)
+{
     unsigned char addr = (unsigned char)b->address;
     unsigned char cmd = (unsigned char)b->command;
 
     switch (b->protocol) {
     case PROTO_SAMSUNG32:
-        samsung_encode(first, addr, cmd);
-        *repeat = *first;
-        return SAMSUNG_FRAME_PERIOD_US;
+        samsung_encode(&f->first, addr, cmd);
+        return same(f, SAMSUNG_FRAME_PERIOD_US);
 
     case PROTO_NEC:
     case PROTO_NECX:
         if (b->protocol == PROTO_NEC)
-            nec_encode(first, addr, cmd);
+            nec_encode(&f->first, addr, cmd);
         else
-            necx_encode(first, b->address, cmd);
-        nec_encode_repeat(repeat);
-        return NEC_FRAME_PERIOD_US;
+            necx_encode(&f->first, b->address, cmd);
+        nec_encode_repeat(&f->repeat);
+        f->first_period_us = NEC_FRAME_PERIOD_US;
+        f->repeat_period_us = NEC_FRAME_PERIOD_US;
+        return 1;
 
     case PROTO_SONY12:
     case PROTO_SONY15:
     case PROTO_SONY20: {
         int bits = b->protocol == PROTO_SONY12 ? 12 : b->protocol == PROTO_SONY15 ? 15 : 20;
-        sony_encode(first, bits, b->address, cmd);
-        *repeat = *first;
-        return SONY_FRAME_PERIOD_US;
+        sony_encode(&f->first, bits, b->address, cmd);
+        return same(f, SONY_FRAME_PERIOD_US);
     }
 
     case PROTO_RC5:
-        rc5_encode(first, addr, cmd, toggle);
-        *repeat = *first;
-        return RC5_FRAME_PERIOD_US;
+        rc5_encode(&f->first, addr, cmd, toggle);
+        return same(f, RC5_FRAME_PERIOD_US);
 
     case PROTO_RC6:
-        rc6_encode(first, addr, cmd, toggle);
-        *repeat = *first;
-        return RC6_FRAME_PERIOD_US;
+        rc6_encode(&f->first, addr, cmd, toggle);
+        return same(f, RC6_FRAME_PERIOD_US);
 
     case PROTO_RAW:
-        period = encode_raw(r, b, first);
-        *repeat = *first;
-        return period;
+        f->first_period_us = encode_raw(r, b->raw_offset, b->raw_count, &f->first);
+        if (b->raw_repeat_count > 0)
+            f->repeat_period_us = encode_raw(r, b->raw_repeat_offset, b->raw_repeat_count, &f->repeat);
+        else {
+            f->repeat = f->first;
+            f->repeat_period_us = f->first_period_us;
+        }
+        return f->first.count > 0;
 
     default:
         return 0;

@@ -315,6 +315,14 @@ static void test_rc6(void)
 
 static Remote g_remote;
 
+static int sum_us(const IrTiming *t)
+{
+    int sum = 0;
+    for (int i = 0; i < t->count; i++)
+        sum += t->us[i];
+    return sum;
+}
+
 static void test_dispatch(void)
 {
     printf("dispatch (remote file -> timings)\n");
@@ -327,75 +335,105 @@ static void test_dispatch(void)
         "Z = sony20 0x1B5A 0x32\n"
         "R5 = rc5 0 12\n"
         "R6 = rc6 0 12\n"
-        "W = raw 38000 9000 4500 560 560 560\n";
+        "W = raw 38000 9000 4500 560 560 560\n"
+        "P = pronto 0000 006D 0002 0001 0156 00AB 0015 0040 0156 0055\n"
+        "P5 = pronto 5000 0073 0000 0001 0000 000C\n"
+        "P6 = pronto 5001 0073 0000 0001 0000 000C\n"
+        "WG = raw 38000 9000 4500 560 30000\n";
     int err = remote_parse(&g_remote, text, (int)strlen(text));
+    if (err)
+        for (int i = 0; i < g_remote.error_count && i < REMOTE_MAX_ERRORS; i++)
+            printf("    line %d: %s\n", g_remote.errors[i].line, g_remote.errors[i].message);
     CHECK(err == 0);
-    CHECK(g_remote.button_count == 8);
+    CHECK(g_remote.button_count == 12);
 
-    IrTiming first, repeat;
+    static IrFrames f;
+    const RemoteButton *bt = g_remote.buttons;
     unsigned char b[4];
     unsigned int v, w1, w2;
 
-    CHECK(ir_encode_button(&g_remote, &g_remote.buttons[0], 0, &first, &repeat) == SAMSUNG_FRAME_PERIOD_US);
-    CHECK(repeat.count == first.count);
+    CHECK(ir_encode_button(&g_remote, &bt[0], 0, &f));
+    CHECK(f.first_period_us == SAMSUNG_FRAME_PERIOD_US && f.repeat.count == f.first.count);
 
-    CHECK(ir_encode_button(&g_remote, &g_remote.buttons[1], 0, &first, &repeat) == NEC_FRAME_PERIOD_US);
-    CHECK(decode_pulse_distance(&first, 9000, 4500, 563, 563, 1688, b) && b[0] == 4 && b[2] == 8);
-    CHECK(repeat.count == 3);            /* NEC repeat code */
+    CHECK(ir_encode_button(&g_remote, &bt[1], 0, &f));
+    CHECK(decode_pulse_distance(&f.first, 9000, 4500, 563, 563, 1688, b) && b[0] == 4 && b[2] == 8);
+    CHECK(f.repeat.count == 3 && f.repeat_period_us == NEC_FRAME_PERIOD_US);
 
-    CHECK(ir_encode_button(&g_remote, &g_remote.buttons[2], 0, &first, &repeat) == NEC_FRAME_PERIOD_US);
-    CHECK(decode_pulse_distance(&first, 9000, 4500, 563, 563, 1688, b) && b[0] == 0x34 && b[1] == 0x12);
+    CHECK(ir_encode_button(&g_remote, &bt[2], 0, &f));
+    CHECK(decode_pulse_distance(&f.first, 9000, 4500, 563, 563, 1688, b) && b[0] == 0x34 && b[1] == 0x12);
 
-    CHECK(ir_encode_button(&g_remote, &g_remote.buttons[3], 0, &first, &repeat) == SONY_FRAME_PERIOD_US);
-    CHECK(decode_sony(&first, 12, &v) && (v & 0x7F) == 21);
-    CHECK(remote_button_carrier(&g_remote, &g_remote.buttons[3]) == 40000);
-    CHECK(remote_button_repeat(&g_remote, &g_remote.buttons[3]) == 3);
+    CHECK(ir_encode_button(&g_remote, &bt[3], 0, &f));
+    CHECK(f.first_period_us == SONY_FRAME_PERIOD_US);
+    CHECK(decode_sony(&f.first, 12, &v) && (v & 0x7F) == 21);
+    CHECK(remote_button_carrier(&g_remote, &bt[3]) == 40000);
+    CHECK(remote_button_repeat(&g_remote, &bt[3]) == 3);
 
-    CHECK(ir_encode_button(&g_remote, &g_remote.buttons[4], 0, &first, &repeat) == SONY_FRAME_PERIOD_US);
-    CHECK(decode_sony(&first, 20, &v) && (v >> 7) == 0x1B5A);
+    CHECK(ir_encode_button(&g_remote, &bt[4], 0, &f));
+    CHECK(decode_sony(&f.first, 20, &v) && (v >> 7) == 0x1B5A);
 
     /* RC5 toggle comes from the caller; repeat frame keeps it. */
-    ir_encode_button(&g_remote, &g_remote.buttons[5], 0, &first, &repeat);
-    CHECK(decode_rc5(&first, &w1) && decode_rc5(&repeat, &w2) && w1 == w2);
-    ir_encode_button(&g_remote, &g_remote.buttons[5], 1, &first, &repeat);
-    CHECK(decode_rc5(&first, &w2) && (w1 ^ w2) == (1u << 11));
-    CHECK(remote_button_carrier(&g_remote, &g_remote.buttons[5]) == 36000);
+    ir_encode_button(&g_remote, &bt[5], 0, &f);
+    CHECK(decode_rc5(&f.first, &w1) && decode_rc5(&f.repeat, &w2) && w1 == w2);
+    ir_encode_button(&g_remote, &bt[5], 1, &f);
+    CHECK(decode_rc5(&f.first, &w2) && (w1 ^ w2) == (1u << 11));
+    CHECK(remote_button_carrier(&g_remote, &bt[5]) == 36000);
 
     int tog;
     unsigned int a, c;
-    CHECK(ir_encode_button(&g_remote, &g_remote.buttons[6], 1, &first, &repeat) == RC6_FRAME_PERIOD_US);
-    CHECK(decode_rc6(&first, &tog, &a, &c) && tog == 1 && c == 12);
+    CHECK(ir_encode_button(&g_remote, &bt[6], 1, &f));
+    CHECK(f.first_period_us == RC6_FRAME_PERIOD_US);
+    CHECK(decode_rc6(&f.first, &tog, &a, &c) && tog == 1 && c == 12);
 
-    /* Raw: durations as given, trailing space dropped, period = signal + gap. */
-    int period = ir_encode_button(&g_remote, &g_remote.buttons[7], 0, &first, &repeat);
-    CHECK(first.count == 5);
-    CHECK(first.us[0] == 9000 && first.us[1] == 4500 && first.us[4] == 560);
-    CHECK(period == 9000 + 4500 + 560 + 560 + 560 + RAW_MIN_GAP_US);
-    CHECK(remote_button_carrier(&g_remote, &g_remote.buttons[7]) == 38000);
+    /* Raw ending with a mark: durations as given, period = signal + 40 ms. */
+    CHECK(ir_encode_button(&g_remote, &bt[7], 0, &f));
+    CHECK(f.first.count == 5);
+    CHECK(f.first.us[0] == 9000 && f.first.us[1] == 4500 && f.first.us[4] == 560);
+    CHECK(f.first_period_us == 9000 + 4500 + 560 + 560 + 560 + RAW_MIN_GAP_US);
+    CHECK(f.repeat_period_us == f.first_period_us);
+    CHECK(remote_button_carrier(&g_remote, &bt[7]) == 38000);
+
+    /* Pronto 0000: once + repeat sequences, durations in carrier cycles. */
+    CHECK(bt[8].protocol == PROTO_RAW && bt[8].carrier_hz == 38029);
+    CHECK(ir_encode_button(&g_remote, &bt[8], 0, &f));
+    CHECK(f.first.count == 3);
+    CHECK(f.first.us[0] == 8993 && f.first.us[1] == 4497 && f.first.us[2] == 552);
+    CHECK(f.first_period_us == 8993 + 4497 + 552 + 1683);  /* last space = gap */
+    CHECK(f.repeat.count == 1 && f.repeat.us[0] == 8993);
+    CHECK(f.repeat_period_us == 8993 + 2235);
+
+    /* Pronto 5000 / 5001 become RC5 / RC6 buttons. */
+    CHECK(bt[9].protocol == PROTO_RC5 && bt[9].address == 0 && bt[9].command == 12);
+    CHECK(bt[10].protocol == PROTO_RC6 && bt[10].command == 12);
+
+    /* Raw ending with a space: that space is the gap. */
+    CHECK(ir_encode_button(&g_remote, &bt[11], 0, &f));
+    CHECK(f.first.count == 3 && f.first_period_us == 9000 + 4500 + 560 + 30000);
 
     /* Unknown protocol value: unsupported. */
-    RemoteButton bogus = g_remote.buttons[0];
+    RemoteButton bogus = bt[0];
     bogus.protocol = PROTO_NONE;
-    CHECK(ir_encode_button(&g_remote, &bogus, 0, &first, &repeat) == 0);
+    CHECK(!ir_encode_button(&g_remote, &bogus, 0, &f));
 }
 
-/* Every protocol must produce a frame that fits its period and the modulator. */
+/* Every button must give frames that fit their period and the modulator. */
 static void test_all_fit(void)
 {
     printf("all protocols fit their period\n");
     static unsigned char buf[16384];
-    IrTiming first, repeat;
+    static IrFrames f;
     for (int i = 0; i < g_remote.button_count; i++) {
         const RemoteButton *bt = &g_remote.buttons[i];
-        int period = ir_encode_button(&g_remote, bt, 0, &first, &repeat);
-        int sum = 0;
-        for (int k = 0; k < first.count; k++)
-            sum += first.us[k];
-        CHECK(period > sum);
-        CHECK(first.count % 2 == 1);     /* starts and ends with a mark */
+        CHECK(ir_encode_button(&g_remote, bt, 0, &f));
         int carrier = remote_button_carrier(&g_remote, bt);
-        int n = modulator_encode(&first, carrier, period - sum, buf, sizeof(buf));
-        CHECK(n > 0 && n < (int)sizeof(buf));
+        const IrTiming *frames[2] = { &f.first, &f.repeat };
+        int periods[2] = { f.first_period_us, f.repeat_period_us };
+        for (int k = 0; k < 2; k++) {
+            int sum = sum_us(frames[k]);
+            CHECK(periods[k] > sum);
+            CHECK(frames[k]->count % 2 == 1);  /* starts and ends with a mark */
+            int n = modulator_encode(frames[k], carrier, periods[k] - sum, buf, sizeof(buf));
+            CHECK(n > 0 && n < (int)sizeof(buf));
+        }
     }
 }
 
