@@ -187,7 +187,8 @@ static void tex_quad(float u0, float v0, float u1, float v1,
 void gfx_sprite(AtlasRegion region, float x, float y, float w, float h, unsigned int color)
 {
     const unsigned char *r = k_atlas_regions[region];
-    tex_quad(r[0], r[1], r[0] + r[2], r[1] + r[3], x, y, w, h, color);
+    /* Half-texel inset: linear filtering must not bleed in the neighbour region. */
+    tex_quad(r[0] + 0.5f, r[1] + 0.5f, r[0] + r[2] - 0.5f, r[1] + r[3] - 0.5f, x, y, w, h, color);
 }
 
 void gfx_circle(float cx, float cy, float r, unsigned int color)
@@ -280,6 +281,10 @@ float gfx_text_width(GfxFont font, float size, const char *text)
 void gfx_text_fit(GfxFont font, float x, float y, float size, unsigned int color,
                   int align, float max_w, const char *text)
 {
+    /* Shrink by up to 18 % first, then cut with an ellipsis. */
+    float min_size = size * 0.82f;
+    while (size > min_size && gfx_text_width(font, size, text) > max_w)
+        size -= 0.01f;
     if (gfx_text_width(font, size, text) <= max_w) {
         gfx_text(font, x, y, size, color, align, text);
         return;

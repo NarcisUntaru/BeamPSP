@@ -44,6 +44,7 @@ typedef struct {
 #define LAYOUT_TOP     38
 #define LAYOUT_BOTTOM  226
 #define LAYOUT_MAX_PAGES 8
+#define LAYOUT_SCREEN_W  480
 
 /* Faceplate geometry, shared with the renderer. */
 #define DPAD_CX        240

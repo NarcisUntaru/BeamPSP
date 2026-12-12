@@ -43,6 +43,8 @@ typedef struct {
     RemoteLayout layout;
     int key_sel;              /* index into layout.keys */
     int key_pressed;          /* key drawn as pressed while sending, -1 = none */
+    int flash;                /* frames left of the "sent" flash */
+    int flash_key;            /* layout key that flashes */
     char status[96];
     unsigned int status_color;
     const char *busy;         /* overlay title while blocked, NULL = none */
@@ -424,9 +426,10 @@ static void draw_remotes(const UiState *s, const Library *lib)
         const LibraryEntry *e = &lib->entries[i];
         char sub[48];
         if (e->protocol != PROTO_NONE)
-            snprintf(sub, sizeof(sub), "%d buttons  -  %s", e->buttons, ir_protocol_info(e->protocol)->name);
+            snprintf(sub, sizeof(sub), "%d button%s  -  %s", e->buttons, e->buttons == 1 ? "" : "s",
+                     ir_protocol_info(e->protocol)->name);
         else
-            snprintf(sub, sizeof(sub), "%d buttons", e->buttons);
+            snprintf(sub, sizeof(sub), "%d button%s", e->buttons, e->buttons == 1 ? "" : "s");
         draw_card(x, y, sel, device_icon(e->name, e->file), e->name, sub, e->errors);
     }
 
@@ -434,7 +437,7 @@ static void draw_remotes(const UiState *s, const Library *lib)
     if (pages > 1) {
         float x0 = GFX_WIDTH / 2.0f - (pages - 1) * 6;
         for (int p = 0; p < pages; p++)
-            gfx_circle(x0 + p * 12, 236, p == page ? 3.5f : 2.5f, p == page ? C_ACCENT : C_FAINT);
+            gfx_circle(x0 + p * 12, 229, p == page ? 3.5f : 2.5f, p == page ? C_ACCENT : C_FAINT);
     }
 
     if (s->card_sel < lib->count && lib->entries[s->card_sel].errors) {
@@ -472,12 +475,14 @@ static void draw_rocker(int x, const char *label)
              ALIGN_CENTER, label);
 }
 
+#define FLASH_FRAMES 16
+
 static void draw_key(const UiState *s, int index)
 {
     const LayoutKey *k = &s->layout.keys[index];
     const RemoteButton *b = &s->remote.buttons[k->button];
     int sel = index == s->key_sel;
-    int pressed = index == s->key_pressed;
+    int pressed = index == s->key_pressed || (index == s->flash_key && s->flash > FLASH_FRAMES / 2);
     float cx, cy;
     key_center(k, &cx, &cy);
     AtlasRegion icon;
@@ -557,6 +562,19 @@ static void draw_key(const UiState *s, int index)
             gfx_text_fit(FONT_REGULAR, cx, cy + 4.5f, 0.55f, C_TEXT, ALIGN_CENTER, k->w - 12, b->name);
         }
         break;
+    }
+
+    /* Fading glow after a successful send. */
+    if (index == s->flash_key && s->flash > 0) {
+        float r = (k->w > k->h ? k->w : k->h) * 0.9f + 8;
+        if (k->shape == SHAPE_ROCKER_UP || k->shape == SHAPE_ROCKER_DOWN)
+            r = 30;
+        float cy2 = cy;
+        if (k->shape == SHAPE_ROCKER_UP)
+            cy2 = k->y + 20;
+        else if (k->shape == SHAPE_ROCKER_DOWN)
+            cy2 = k->y + k->h - 20;
+        gfx_glow(cx, cy2, r, gfx_alpha(C_ACCENT, (unsigned)(0x90 * s->flash / FLASH_FRAMES)));
     }
 }
 
@@ -789,6 +807,8 @@ static void learn_capture(UiState *s, const Library *lib)
         snprintf(msg, sizeof(msg), "Captured. Press TRIANGLE to save it%s.",
                  saved < 0 ? " (capture file failed)" : "");
         set_status(s, C_OK, msg);
+        s->flash = FLASH_FRAMES;
+        s->flash_key = s->key_sel;
     } else {
         set_status(s, C_MUTED, "Nothing received.");
     }
@@ -984,6 +1004,8 @@ void ui_run(Library *lib, volatile int *running)
         }
 
         render(&s, lib);
+        if (s.flash > 0)
+            s.flash--;
 #ifdef BEAMPSP_PREVIEW
         preview_after_frame(pressed, running);
 #endif

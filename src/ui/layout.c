@@ -308,6 +308,28 @@ void layout_build(const Remote *r, RemoteLayout *l)
         add_grid(l, rest[next], layout_role(r->buttons[rest[next]].name), 1, i);
     #undef PAD_X
     #undef PAD_Y
+
+    /* Without a ring the faceplate only fills the left side: centre it. */
+    if (!l->has_dpad) {
+        int min_x = LAYOUT_SCREEN_W, max_x = 0;
+        for (int i = 0; i < l->count; i++) {
+            const LayoutKey *k = &l->keys[i];
+            if (k->page != 0)
+                continue;
+            if (k->x < min_x)
+                min_x = k->x;
+            if (k->x + k->w > max_x)
+                max_x = k->x + k->w;
+        }
+        int shift = (LAYOUT_SCREEN_W - (min_x + max_x)) / 2;
+        if (max_x > min_x && shift > 0) {
+            for (int i = 0; i < l->count; i++)
+                if (l->keys[i].page == 0)
+                    l->keys[i].x += shift;
+            l->vol_x += shift;
+            l->ch_x += shift;
+        }
+    }
 }
 
 int layout_first_on_page(const RemoteLayout *l, int page)
