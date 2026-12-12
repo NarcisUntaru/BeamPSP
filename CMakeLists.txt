@@ -58,5 +58,6 @@ endif()
 create_pbp_file(
     TARGET BeamPSP
     TITLE "BeamPSP"
+    ICON_PATH ${CMAKE_CURRENT_SOURCE_DIR}/assets/ICON0.png
     BUILD_PRX
 )

@@ -48,6 +48,8 @@ void gfx_glow(float cx, float cy, float r, unsigned int color);
 void gfx_rrect(float x, float y, float w, float h, float r, unsigned int color);
 /* An atlas icon (ICON_*) centred at (cx, cy), `size` pixels wide. */
 void gfx_icon(AtlasRegion icon, float cx, float cy, float size, unsigned int color);
+/* App logo: a `badge` coloured rounded square, `size` pixels, with the white mark. */
+void gfx_logo(float cx, float cy, float size, unsigned int badge);
 
 /* Text with its baseline at y. Returns the x after the text. */
 float gfx_text(GfxFont font, float x, float y, float size, unsigned int color,

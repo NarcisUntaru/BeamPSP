@@ -78,8 +78,8 @@ static void splash(const char *text)
 {
     gfx_begin(C_BG_BOTTOM);
     gfx_gradient(0, 0, GFX_WIDTH, GFX_HEIGHT, C_BG_TOP, C_BG_BOTTOM);
-    gfx_glow(GFX_WIDTH / 2.0f, 104, 60, gfx_alpha(C_ACCENT, 0x40));
-    gfx_icon(ICON_LOGO, GFX_WIDTH / 2.0f, 104, 52, C_ACCENT);
+    gfx_glow(GFX_WIDTH / 2.0f, 100, 80, gfx_alpha(C_ACCENT, 0x40));
+    gfx_logo(GFX_WIDTH / 2.0f, 100, 64, C_ACCENT);
     gfx_text(FONT_BOLD, GFX_WIDTH / 2.0f, 162, 1.0f, C_TEXT, ALIGN_CENTER, "BeamPSP");
     gfx_text(FONT_REGULAR, GFX_WIDTH / 2.0f, 184, 0.55f, C_MUTED, ALIGN_CENTER, text);
     gfx_end();

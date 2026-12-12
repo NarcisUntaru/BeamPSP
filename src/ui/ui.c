@@ -316,8 +316,8 @@ static void draw_header(const char *crumb)
 {
     gfx_rect(0, 0, GFX_WIDTH, HEADER_H, 0x30000000);
     gfx_rect(0, HEADER_H, GFX_WIDTH, 1, 0x18FFFFFF);
-    gfx_icon(ICON_LOGO, 20, 15, 20, C_ACCENT);
-    float x = gfx_text(FONT_BOLD, 34, 20, 0.7f, C_TEXT, ALIGN_LEFT, "BeamPSP");
+    gfx_logo(19, 15, 22, C_ACCENT);
+    float x = gfx_text(FONT_BOLD, 37, 20, 0.7f, C_TEXT, ALIGN_LEFT, "BeamPSP");
     if (crumb) {
         gfx_circle(x + 9, 15, 2, C_FAINT);
         gfx_text_fit(FONT_REGULAR, x + 18, 20, 0.64f, C_MUTED, ALIGN_LEFT, 290 - x, crumb);

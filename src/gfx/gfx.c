@@ -234,6 +234,14 @@ void gfx_icon(AtlasRegion icon, float cx, float cy, float size, unsigned int col
     gfx_sprite(icon, cx - size / 2, cy - size / 2, size, size, color);
 }
 
+void gfx_logo(float cx, float cy, float size, unsigned int badge)
+{
+    float x = cx - size / 2, y = cy - size / 2, r = size * 0.28f;
+    gfx_rrect(x, y + size * 0.05f, size, size, r, 0x50000000);
+    gfx_rrect(x, y, size, size, r, badge);
+    gfx_icon(ICON_LOGO, cx, cy, size * 0.8f, 0xFFFFFFFF);
+}
+
 /* ---- text -------------------------------------------------------------- */
 
 static intraFont *style(GfxFont font, float size, unsigned int color, int align)

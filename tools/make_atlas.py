@@ -289,11 +289,16 @@ def i_bulb(d):
 
 
 def i_logo(d):
-    """BeamPSP logo: an IR beam leaving a dot."""
-    circle(d, 26, 64, 14)
-    arc(d, 26, 64, 46, -48, 48, 12)
-    arc(d, 26, 64, 76, -42, 42, 12)
-    arc(d, 26, 64, 106, -36, 36, 12)
+    """BeamPSP mark: a PSP sending waves upwards.
+    Drawn white on top of the accent badge (see gfx_logo)."""
+    rrect(d, (8, 64, 120, 112), 24)                 # body
+    rrect(d, (36, 71, 92, 105), 4, fill=0)         # screen
+    d.rectangle((17, 85, 31, 91), fill=0)          # d-pad
+    d.rectangle((21, 81, 27, 95), fill=0)
+    for x, y in ((104, 82), (104, 94), (98, 88), (110, 88)):
+        circle(d, x, y, 3.2, fill=0)               # face buttons
+    arc(d, 64, 56, 22, -140, -40, 11)
+    arc(d, 64, 56, 46, -132, -48, 11)
 
 
 def i_channel(d):
