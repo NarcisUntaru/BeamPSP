@@ -24,6 +24,7 @@ add_executable(BeamPSP
     src/storage/learned.c
     src/gfx/gfx.c
     src/ui/ui.c
+    src/ui/layout.c
     src/ui/osk.c
     src/util/log.c
     src/diag/kmod.c
@@ -38,6 +39,7 @@ target_link_libraries(BeamPSP PRIVATE
     pspdisplay
     pspge
     pspctrl
+    psppower
     pspkubridge
     pspsystemctrl_user
     # Keep psputility last: libc pulls in more sceUtility stubs and they

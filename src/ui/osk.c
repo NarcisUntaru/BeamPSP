@@ -57,7 +57,8 @@ int osk_input(const char *title, const char *initial, char *out, int size,
 
     int done = 0;
     while (!done) {
-        gfx_begin(C_BG);
+        gfx_begin(C_BG_BOTTOM);
+        gfx_gradient(0, 0, GFX_WIDTH, GFX_HEIGHT, C_BG_TOP, C_BG_BOTTOM);
         gfx_finish();
 
         switch (sceUtilityOskGetStatus()) {

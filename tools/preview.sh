@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Build the UI preview, run it in PPSSPP (no IR there) and collect the
-# screenshots it takes as PNGs in build/preview/. Used to check the UI
-# without moving the memory stick.
+# Build the UI preview, install it in PPSSPP's memory stick and run the
+# scripted tour (screenshots as PNGs in build/preview/). The build stays
+# installed: started from PPSSPP's game list it runs interactively and
+# saves a screenshot after every key press (collect them with tools/shots.sh).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -23,26 +24,30 @@ if [ ! -f "$FONTS/ltn0.pgf" ]; then
     cp "$(dirname "$PPSSPP")/../Resources/assets/flash0/font/"* "$FONTS/"
 fi
 
-rm -rf "$GAME"
 mkdir -p "$GAME/remotes"
+rm -f "$GAME"/preview_*.bmp "$GAME/log.txt"
 cp build-preview/EBOOT.PBP "$GAME/"
 cp remotes/*.txt tests/fixtures/*.txt "$GAME/remotes/"
 
+# Scripted tour; software rendering so the app can read back the screen.
+touch "$GAME/preview_script"
 "$PPSSPP" --graphics=software "$GAME/EBOOT.PBP" >build-preview/ppsspp.log 2>&1 &
 PID=$!
-for _ in $(seq 1 60); do
+for _ in $(seq 1 90); do
     grep -q "preview done" "$GAME/log.txt" 2>/dev/null && break
     sleep 1
 done
 kill "$PID" 2>/dev/null || true
 wait "$PID" 2>/dev/null || true
+rm -f "$GAME/preview_script"
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
 for f in "$GAME"/preview_*.bmp; do
     [ -e "$f" ] || { echo "No screenshots (see $GAME/log.txt)" >&2; exit 1; }
-    sips -s format png "$f" --out "$OUT/$(basename "${f%.bmp}").png" >/dev/null
+    sips -s format png "$f" --out "$OUT/$(basename "${f%.bmp}" | sed 's/^preview_//').png" >/dev/null
 done
+rm -f "$GAME"/preview_*.bmp
 cp "$GAME/log.txt" "$OUT/log.txt"
 echo "Screenshots in $OUT:"
 ls "$OUT"

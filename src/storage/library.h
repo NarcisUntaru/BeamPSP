@@ -13,6 +13,7 @@ typedef struct {
     int buttons;
     int errors;
     RemoteError first_error;
+    IrProtocol protocol;         /* the remote's default protocol */
 } LibraryEntry;
 
 typedef struct {

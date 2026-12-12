@@ -17,6 +17,8 @@ cc "${CFLAGS[@]}" -o "$OUT/test_capture" \
 cc "${CFLAGS[@]}" -o "$OUT/test_learned" \
     tests/test_learned.c src/storage/learned.c src/storage/remote.c src/ir/protocol.c \
     src/ir/encode.c src/ir/encoders/*.c
+cc "${CFLAGS[@]}" -o "$OUT/test_layout" \
+    tests/test_layout.c src/ui/layout.c src/storage/remote.c src/ir/protocol.c
 
 echo "== test_beamconv (python)"
 python3 -I tests/test_beamconv.py 2>&1 | tail -1
@@ -39,3 +41,5 @@ echo "== test_capture"
 "$OUT/test_capture"
 echo "== test_learned"
 "$OUT/test_learned" "$OUT/learned_test.txt"
+echo "== test_layout"
+"$OUT/test_layout"

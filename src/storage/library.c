@@ -85,6 +85,7 @@ void library_scan(Library *lib, const char *dir)
         LibraryEntry *e = &lib->entries[i];
         e->errors = library_load(lib, i, &scratch);
         e->buttons = scratch.button_count;
+        e->protocol = scratch.protocol;
         snprintf(e->name, sizeof(e->name), "%s", scratch.name[0] ? scratch.name : e->file);
         if (e->errors > 0)
             e->first_error = scratch.errors[0];
