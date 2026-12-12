@@ -7,6 +7,8 @@ set(CMAKE_C_STANDARD 11)
 add_executable(BeamPSP
     src/main.c
     src/ir/irda.c
+    src/ir/modulator.c
+    src/ir/encoders/samsung.c
     src/util/log.c
     src/diag/kmod.c
 )
