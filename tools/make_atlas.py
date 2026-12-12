@@ -249,8 +249,13 @@ def i_battery(d):
 
 
 def i_dpad(d):
-    rrect(d, (50, 14, 78, 114), 5)
-    rrect(d, (14, 50, 114, 78), 5)
+    """PSP-style D-pad: a cross with an arrow cut into every arm."""
+    rrect(d, (46, 8, 82, 120), 8)
+    rrect(d, (8, 46, 120, 82), 8)
+    poly(d, [(64, 18), (52, 36), (76, 36)], fill=0)
+    poly(d, [(64, 110), (52, 92), (76, 92)], fill=0)
+    poly(d, [(18, 64), (36, 52), (36, 76)], fill=0)
+    poly(d, [(110, 64), (92, 52), (92, 76)], fill=0)
 
 
 def i_check(d):

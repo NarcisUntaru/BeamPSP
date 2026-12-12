@@ -11,11 +11,13 @@
 #include "../version.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <pspctrl.h>
 #include <pspkernel.h>
 #include <psppower.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #define REPEAT_DELAY   16  /* frames before a held D-pad repeats */
 #define REPEAT_RATE    5   /* frames between repeats */
@@ -24,21 +26,20 @@
 #define LEARN_DIR         "ms0:/PSP/GAME/BeamPSP"
 #define LEARN_DURATION_US 3000000
 
-/* Remote list: cards, 3 x 2 per page. */
-#define CARD_COLS  3
-#define CARD_ROWS  2
-#define CARD_W     146
-#define CARD_H     88
-#define CARD_X0    12
-#define CARD_Y0    40
-#define CARD_GX    9
-#define CARD_GY    10
+/* Remote list: carousel, one big card in the middle. */
+#define CAR_W      210     /* centre card */
+#define CAR_H      150
+#define CAR_CY     122
+#define CAR_STEP   190     /* distance between card centres */
+#define CAR_SIDE   0.72f   /* scale of the neighbours */
+#define CAR_DOTS_Y 216
 
 typedef enum { SCREEN_REMOTES, SCREEN_REMOTE, SCREEN_LEARN } Screen;
 
 typedef struct {
     Screen screen;
     int card_sel;             /* remote list; lib->count = the Learn card */
+    float card_pos;           /* animated carousel position, follows card_sel */
     Remote remote;            /* currently opened remote */
     RemoteLayout layout;
     int key_sel;              /* index into layout.keys */
@@ -59,7 +60,7 @@ typedef struct {
     int held_frames;
 } Input;
 
-typedef enum { H_CROSS, H_CIRCLE, H_TRIANGLE, H_SQUARE, H_DPAD, H_SELECT, H_START, H_LR } HintIcon;
+typedef enum { H_CROSS, H_CIRCLE, H_TRIANGLE, H_SQUARE, H_DPAD, H_LEFTRIGHT, H_SELECT, H_START, H_LR } HintIcon;
 
 typedef struct {
     HintIcon icon;
@@ -87,34 +88,32 @@ typedef struct {
 
 static const PreviewStep k_preview[] = {
     { 0,                  20, "01_remotes" },
-    { PSP_CTRL_DOWN,       6, "02_remote_selected" },
-    { PSP_CTRL_CROSS,      8, "03_remote" },
+    { PSP_CTRL_RIGHT,      2, "02_sliding" },
+    { PSP_CTRL_RIGHT,      3, NULL },
+    { PSP_CTRL_RIGHT,     16, "03_samsung_card" },
+    { PSP_CTRL_CROSS,      8, "04_remote" },
     { PSP_CTRL_RIGHT,      3, NULL },
     { PSP_CTRL_RIGHT,      3, NULL },
-    { PSP_CTRL_RIGHT,      6, "04_nav_right" },
+    { PSP_CTRL_RIGHT,      6, "05_nav_right" },
     { PSP_CTRL_DOWN,       3, NULL },
-    { PSP_CTRL_DOWN,       6, "05_nav_ring" },
-    { PSP_CTRL_CROSS,     10, "06_sent" },
+    { PSP_CTRL_DOWN,       6, "06_nav_ring" },
+    { PSP_CTRL_CROSS,      4, "07_sent" },
     { PSP_CTRL_RIGHT,      3, NULL },
-    { PSP_CTRL_RIGHT,      6, "07_rocker" },
+    { PSP_CTRL_RIGHT,      6, "08_rocker" },
     { PSP_CTRL_CIRCLE,     3, NULL },
-    { PSP_CTRL_UP,         3, NULL },
-    { PSP_CTRL_RIGHT,      6, "08_philips_selected" },
-    { PSP_CTRL_CROSS,      8, "09_philips" },
+    { PSP_CTRL_LEFT,       3, NULL },
+    { PSP_CTRL_LEFT,      16, "09_philips_card" },
+    { PSP_CTRL_CROSS,      8, "10_philips" },
     { PSP_CTRL_CIRCLE,     3, NULL },
-    { PSP_CTRL_DOWN,       3, NULL },
     { PSP_CTRL_RIGHT,      3, NULL },
-    { PSP_CTRL_RIGHT,      6, "10_remote_with_errors" },
-    { PSP_CTRL_RIGHT,      6, "11_page2" },
-    { PSP_CTRL_TRIANGLE,   6, "12_learn" },
-    { PSP_CTRL_CROSS,     10, "14_learn_result" },  /* 13 is the capture overlay */
-    { PSP_CTRL_CIRCLE,     3, NULL },
-    { PSP_CTRL_LEFT,       3, NULL },
-    { PSP_CTRL_LEFT,       3, NULL },
-    { PSP_CTRL_UP,         3, NULL },
-    { PSP_CTRL_LEFT,       3, NULL },
-    { PSP_CTRL_LEFT,       3, NULL },
-    { PSP_CTRL_CROSS,      8, "15_lg" },
+    { PSP_CTRL_RIGHT,      3, NULL },
+    { PSP_CTRL_RIGHT,      3, NULL },
+    { PSP_CTRL_RIGHT,     16, "11_errors_card" },
+    { PSP_CTRL_RIGHT,      3, NULL },
+    { PSP_CTRL_RIGHT,     16, "12_learn_card" },
+    { PSP_CTRL_TRIANGLE,   6, "13_learn" },
+    { PSP_CTRL_CROSS,     10, "15_learn_result" },  /* 14 is the capture overlay */
+    { PSP_CTRL_CIRCLE,    16, "16_back" },
 };
 #define PREVIEW_STEPS ((int)(sizeof(k_preview) / sizeof(k_preview[0])))
 
@@ -339,8 +338,14 @@ static float draw_hint_icon(HintIcon icon, float x, float cy)
     }
     if (icon == H_DPAD) {
         gfx_circle(x + 8, cy, 8, C_KEY);
-        gfx_icon(ICON_DPAD, x + 8, cy, 12, C_TEXT);
+        gfx_icon(ICON_DPAD, x + 8, cy, 13, C_TEXT);
         return 16;
+    }
+    if (icon == H_LEFTRIGHT) {
+        gfx_rrect(x, cy - 7, 26, 14, 7, C_KEY);
+        gfx_icon(ICON_LEFT, x + 8, cy, 11, C_TEXT);
+        gfx_icon(ICON_RIGHT, x + 18, cy, 11, C_TEXT);
+        return 26;
     }
     const char *label = icon == H_SELECT ? "SELECT" : icon == H_START ? "START" : "L / R";
     float w = gfx_text_width(FONT_BOLD, 0.4f, label) + 10;
@@ -377,83 +382,168 @@ static void draw_overlay(const char *title, const char *line)
     gfx_text(FONT_REGULAR, GFX_WIDTH / 2.0f, y + 104, 0.55f, C_MUTED, ALIGN_CENTER, line);
 }
 
-/* ---- remote list (cards) ----------------------------------------------- */
+/* ---- remote list (carousel) ------------------------------------------- */
 
-static void draw_card(float x, float y, int selected, AtlasRegion icon, const char *title,
-                      const char *subtitle, int errors)
+static unsigned int lerp_color(unsigned int a, unsigned int b, float t)
 {
-    if (selected) {
-        gfx_glow(x + CARD_W / 2.0f, y + CARD_H / 2.0f, CARD_W * 0.75f, gfx_alpha(C_ACCENT, 0x30));
-        gfx_rrect(x - 2, y - 2, CARD_W + 4, CARD_H + 4, 13, C_ACCENT);
+    unsigned int out = 0;
+    for (int shift = 0; shift < 32; shift += 8) {
+        float ca = (float)((a >> shift) & 0xFF), cb = (float)((b >> shift) & 0xFF);
+        out |= ((unsigned int)(ca + (cb - ca) * t + 0.5f) & 0xFF) << shift;
     }
-    gfx_rrect(x, y, CARD_W, CARD_H, 11, selected ? C_SURFACE_HI : C_SURFACE);
-    gfx_circle(x + 26, y + 26, 16, gfx_alpha(C_ACCENT, selected ? 0x55 : 0x30));
-    gfx_icon(icon, x + 26, y + 26, 20, selected ? C_TEXT : C_ACCENT);
-    if (errors) {
+    return out;
+}
+
+/* "Philips TV RC5 (untested)" -> brand "PHILIPS", rest "TV RC5", untested 1. */
+static void split_name(const char *name, char *brand, int brand_size, char *rest, int rest_size,
+                       int *untested)
+{
+    char tmp[REMOTE_NAME_MAX];
+    snprintf(tmp, sizeof(tmp), "%s", name);
+    *untested = 0;
+    for (char *p = tmp; *p; p++) {
+        if (strncasecmp(p, "(untested)", 10) == 0) {
+            memmove(p, p + 10, strlen(p + 10) + 1);
+            *untested = 1;
+            break;
+        }
+    }
+    char *p = tmp;
+    while (*p == ' ')
+        p++;
+    int n = 0;
+    while (*p && *p != ' ' && n < brand_size - 1)
+        brand[n++] = (char)toupper((unsigned char)*p++);
+    brand[n] = 0;
+    while (*p == ' ')
+        p++;
+    snprintf(rest, rest_size, "%s", p);
+    n = (int)strlen(rest);
+    while (n > 0 && rest[n - 1] == ' ')
+        rest[--n] = 0;
+}
+
+/* One carousel card centred at (cx, CAR_CY); focus 1 = the selected card. */
+static void draw_carousel_card(float cx, float scale, float focus, AtlasRegion icon,
+                               const char *brand, const char *rest, const char *details,
+                               int untested, int errors)
+{
+    float w = CAR_W * scale, h = CAR_H * scale;
+    float x = cx - w / 2, y = CAR_CY - h / 2;
+
+    if (focus > 0.01f) {
+        gfx_glow(cx, CAR_CY, w * 0.8f, gfx_alpha(C_ACCENT, (unsigned)(0x38 * focus)));
+        gfx_rrect(x - 2, y - 2, w + 4, h + 4, 16 * scale, gfx_alpha(C_ACCENT, (unsigned)(0xFF * focus)));
+    }
+    gfx_rrect(x, y + 3, w, h, 14 * scale, 0x50000000);
+    gfx_rrect(x, y, w, h, 14 * scale, lerp_color(0xFF2E221C, C_SURFACE_HI, focus));
+
+    /* Device icon, top left. */
+    float ix = x + 26 * scale, iy = y + 26 * scale;
+    gfx_circle(ix, iy, 16 * scale, gfx_alpha(C_ACCENT, (unsigned)(0x30 + 0x30 * focus)));
+    gfx_icon(icon, ix, iy, 20 * scale, lerp_color(C_ACCENT, C_TEXT, focus));
+
+    /* Badge, top right. */
+    if (errors || untested) {
         char text[16];
-        snprintf(text, sizeof(text), "%d error%s", errors, errors > 1 ? "s" : "");
-        float w = gfx_text_width(FONT_BOLD, 0.42f, text) + 20;
-        gfx_rrect(x + CARD_W - w - 8, y + 10, w, 15, 7.5f, gfx_alpha(C_ERROR, 0x40));
-        gfx_icon(ICON_WARNING, x + CARD_W - w + 1, y + 17.5f, 10, C_ERROR);
-        gfx_text(FONT_BOLD, x + CARD_W - 13, y + 21, 0.42f, C_ERROR, ALIGN_RIGHT, text);
+        if (errors)
+            snprintf(text, sizeof(text), "%d error%s", errors, errors > 1 ? "s" : "");
+        else
+            snprintf(text, sizeof(text), "UNTESTED");
+        unsigned int c = errors ? C_ERROR : C_MUTED;
+        float ts = 0.4f * scale;
+        float bw = gfx_text_width(FONT_BOLD, ts, text) + (errors ? 20 : 12) * scale;
+        float bx = x + w - bw - 10 * scale, by = y + 11 * scale, bh = 15 * scale;
+        gfx_rrect(bx, by, bw, bh, bh / 2, gfx_alpha(c, 0x38));
+        if (errors)
+            gfx_icon(ICON_WARNING, bx + 9 * scale, by + bh / 2, 10 * scale, c);
+        gfx_text(FONT_BOLD, bx + bw - 6 * scale, by + 11 * scale, ts, c, ALIGN_RIGHT, text);
     }
-    /* Long names get a smaller font before they are cut. */
-    float size = 0.62f;
-    while (size > 0.5f && gfx_text_width(FONT_BOLD, size, title) > CARD_W - 22)
+
+    /* Brand name, big. */
+    unsigned int fg = lerp_color(C_MUTED, C_TEXT, focus);
+    float size = 1.3f * scale, max_w = w - 28 * scale;
+    while (size > 0.6f * scale && gfx_text_width(FONT_BOLD, size, brand) > max_w)
         size -= 0.02f;
-    gfx_text_fit(FONT_BOLD, x + 12, y + 62, size, C_TEXT, ALIGN_LEFT, CARD_W - 22, title);
-    gfx_text_fit(FONT_REGULAR, x + 12, y + 78, 0.5f, C_MUTED, ALIGN_LEFT, CARD_W - 22, subtitle);
+    gfx_text_fit(FONT_BOLD, cx, y + h * 0.6f, size, fg, ALIGN_CENTER, max_w, brand);
+    if (rest[0])
+        gfx_text_fit(FONT_REGULAR, cx, y + h * 0.6f + 20 * scale, 0.62f * scale,
+                     lerp_color(C_FAINT, C_MUTED, focus), ALIGN_CENTER, max_w, rest);
+
+    /* Details at the bottom, separated by a thin line. */
+    gfx_rect(x + 16 * scale, y + h - 30 * scale, w - 32 * scale, 1, gfx_alpha(C_TEXT, 0x14));
+    gfx_text_fit(FONT_REGULAR, cx, y + h - 12 * scale, 0.5f * scale, C_FAINT, ALIGN_CENTER, max_w, details);
 }
 
 static void draw_remotes(const UiState *s, const Library *lib)
 {
     draw_header("Remotes");
     int items = lib->count + 1;  /* + the Learn card */
-    int per_page = CARD_COLS * CARD_ROWS;
-    int page = s->card_sel / per_page, pages = (items + per_page - 1) / per_page;
 
-    for (int slot = 0; slot < per_page; slot++) {
-        int i = page * per_page + slot;
-        if (i >= items)
-            break;
-        float x = CARD_X0 + (slot % CARD_COLS) * (CARD_W + CARD_GX);
-        float y = CARD_Y0 + (slot / CARD_COLS) * (CARD_H + CARD_GY);
-        int sel = i == s->card_sel;
+    /* Far cards first, the selected one last (on top). */
+    int order[LIBRARY_MAX_REMOTES + 1], n = 0;
+    for (int i = 0; i < items; i++)
+        if (fabsf(i - s->card_pos) < 2.6f)
+            order[n++] = i;
+    for (int a = 0; a < n; a++)
+        for (int b = a + 1; b < n; b++)
+            if (fabsf(order[b] - s->card_pos) > fabsf(order[a] - s->card_pos)) {
+                int t = order[a]; order[a] = order[b]; order[b] = t;
+            }
+
+    for (int k = 0; k < n; k++) {
+        int i = order[k];
+        float d = i - s->card_pos;
+        float ad = fabsf(d) < 1 ? fabsf(d) : 1;
+        float scale = 1.0f - (1.0f - CAR_SIDE) * ad;
+        float focus = 1.0f - ad;
+        float cx = GFX_WIDTH / 2.0f + d * CAR_STEP;
         if (i == lib->count) {
-            draw_card(x, y, sel, ICON_LEARN, "Learn a remote", "Capture IR codes", 0);
+            draw_carousel_card(cx, scale, focus, ICON_LEARN, "LEARN", "Capture a new remote",
+                               "Point a remote at the PSP", 0, 0);
             continue;
         }
         const LibraryEntry *e = &lib->entries[i];
-        char sub[48];
+        char brand[24], rest[REMOTE_NAME_MAX], details[48];
+        int untested;
+        split_name(e->name, brand, sizeof(brand), rest, sizeof(rest), &untested);
+        if (strcmp(e->file, LEARNED_FILE_NAME) == 0 && !rest[0])
+            snprintf(rest, sizeof(rest), "Captured with Learn");
         if (e->protocol != PROTO_NONE)
-            snprintf(sub, sizeof(sub), "%d button%s  -  %s", e->buttons, e->buttons == 1 ? "" : "s",
-                     ir_protocol_info(e->protocol)->name);
+            snprintf(details, sizeof(details), "%d button%s  -  %s", e->buttons,
+                     e->buttons == 1 ? "" : "s", ir_protocol_info(e->protocol)->name);
         else
-            snprintf(sub, sizeof(sub), "%d button%s", e->buttons, e->buttons == 1 ? "" : "s");
-        draw_card(x, y, sel, device_icon(e->name, e->file), e->name, sub, e->errors);
+            snprintf(details, sizeof(details), "%d button%s", e->buttons, e->buttons == 1 ? "" : "s");
+        draw_carousel_card(cx, scale, focus, device_icon(e->name, e->file), brand, rest, details,
+                           untested, e->errors);
     }
 
-    /* Page dots. */
-    if (pages > 1) {
-        float x0 = GFX_WIDTH / 2.0f - (pages - 1) * 6;
-        for (int p = 0; p < pages; p++)
-            gfx_circle(x0 + p * 12, 229, p == page ? 3.5f : 2.5f, p == page ? C_ACCENT : C_FAINT);
+    /* Position dots, or "3 / 24" when there are too many. */
+    if (items <= 16) {
+        float x0 = GFX_WIDTH / 2.0f - (items - 1) * 6;
+        for (int i = 0; i < items; i++)
+            gfx_circle(x0 + i * 12, CAR_DOTS_Y, i == s->card_sel ? 3.5f : 2.5f,
+                       i == s->card_sel ? C_ACCENT : C_FAINT);
+    } else {
+        gfx_textf(FONT_REGULAR, GFX_WIDTH / 2.0f, CAR_DOTS_Y + 4, 0.5f, C_MUTED, ALIGN_CENTER,
+                  "%d / %d", s->card_sel + 1, items);
     }
 
     if (s->card_sel < lib->count && lib->entries[s->card_sel].errors) {
         const LibraryEntry *e = &lib->entries[s->card_sel];
         char line[128];
         snprintf(line, sizeof(line), "%s line %d: %s", e->file, e->first_error.line, e->first_error.message);
-        gfx_text_fit(FONT_REGULAR, 12, INFO_BASE, 0.52f, C_ERROR, ALIGN_LEFT, GFX_WIDTH - 24, line);
+        gfx_text_fit(FONT_REGULAR, GFX_WIDTH / 2.0f, INFO_BASE, 0.52f, C_ERROR, ALIGN_CENTER, GFX_WIDTH - 24, line);
     } else if (lib->count == 0) {
-        gfx_text_fit(FONT_REGULAR, 12, INFO_BASE, 0.52f, C_MUTED, ALIGN_LEFT, GFX_WIDTH - 24,
+        gfx_text_fit(FONT_REGULAR, GFX_WIDTH / 2.0f, INFO_BASE, 0.52f, C_MUTED, ALIGN_CENTER, GFX_WIDTH - 24,
                      "No remotes yet: put *.txt files in PSP/GAME/BeamPSP/remotes");
     } else {
-        draw_status(s, 12, GFX_WIDTH - 24);
+        gfx_text_fit(FONT_REGULAR, GFX_WIDTH / 2.0f, INFO_BASE, 0.55f, s->status_color, ALIGN_CENTER,
+                     GFX_WIDTH - 24, s->status);
     }
 
     static const Hint h[] = {
-        { H_CROSS, "Open" }, { H_DPAD, "Move" }, { H_TRIANGLE, "Learn" }, { H_START, "Exit" },
+        { H_CROSS, "Open" }, { H_LEFTRIGHT, "Browse" }, { H_TRIANGLE, "Learn" }, { H_START, "Exit" },
     };
     draw_footer(h, 4);
 }
@@ -783,7 +873,7 @@ static void learn_capture(UiState *s, const Library *lib)
     render(s, lib);
 #ifdef BEAMPSP_PREVIEW
     if (g_pv.scripted)
-        preview_shot("preview_13_overlay");
+        preview_shot("preview_14_overlay");
 #endif
 
     int baud = irrx_baud(s->learn_baud);
@@ -836,6 +926,7 @@ static void learn_save(UiState *s, Library *lib, volatile int *running)
         set_status(s, C_OK, msg);
         library_scan(lib, lib->dir);
         s->card_sel = 0;
+        s->card_pos = 0;
     } else {
         set_status(s, C_ERROR, ret == -2 ? "learned.txt is full (64 buttons)."
                              : ret == -3 ? "Nothing to save." : "Could not write learned.txt.");
@@ -909,16 +1000,12 @@ static void send_selected(UiState *s, const Library *lib, volatile int *running)
     }
 }
 
-/* Remote list: move the card selection by (dx, dy) in the 3-column grid. */
-static void move_card(UiState *s, const Library *lib, int dx, int dy)
+/* Remote list: move the carousel selection by dx (no wrap). */
+static void move_card(UiState *s, const Library *lib, int dx)
 {
-    int items = lib->count + 1;
-    int sel = s->card_sel + dx + dy * CARD_COLS;
-    if (sel < 0)
-        sel = dy ? s->card_sel : 0;
-    if (sel >= items)
-        sel = dy ? items - 1 : items - 1;
-    s->card_sel = sel;
+    int sel = s->card_sel + dx;
+    if (sel >= 0 && sel <= lib->count)
+        s->card_sel = sel;
 }
 
 /* ---- main loop ---------------------------------------------------------- */
@@ -930,7 +1017,7 @@ void ui_run(Library *lib, volatile int *running)
     memset(&s, 0, sizeof(s));
     memset(&in, 0, sizeof(in));
     s.key_pressed = -1;
-    set_status(&s, C_FAINT, lib->count ? "Pick a remote." : "");
+    set_status(&s, C_FAINT, "");
 #ifdef BEAMPSP_PREVIEW
     preview_init();
 #endif
@@ -941,10 +1028,8 @@ void ui_run(Library *lib, volatile int *running)
         if (s.screen == SCREEN_REMOTES) {
             if (pressed & PSP_CTRL_START)
                 break;
-            if (pressed & PSP_CTRL_UP)    move_card(&s, lib, 0, -1);
-            if (pressed & PSP_CTRL_DOWN)  move_card(&s, lib, 0, 1);
-            if (pressed & PSP_CTRL_LEFT)  move_card(&s, lib, -1, 0);
-            if (pressed & PSP_CTRL_RIGHT) move_card(&s, lib, 1, 0);
+            if (pressed & (PSP_CTRL_LEFT | PSP_CTRL_LTRIGGER))  move_card(&s, lib, -1);
+            if (pressed & (PSP_CTRL_RIGHT | PSP_CTRL_RTRIGGER)) move_card(&s, lib, 1);
             int learn_card = s.card_sel == lib->count;
             if ((pressed & PSP_CTRL_CROSS) && !learn_card)
                 open_remote(&s, lib);
@@ -956,7 +1041,7 @@ void ui_run(Library *lib, volatile int *running)
         } else if (s.screen == SCREEN_LEARN) {
             if (pressed & PSP_CTRL_CIRCLE) {
                 s.screen = SCREEN_REMOTES;
-                set_status(&s, C_FAINT, "Pick a remote.");
+                set_status(&s, C_FAINT, "");
             }
             if (pressed & PSP_CTRL_SQUARE)
                 s.learn_mode = (s.learn_mode + 1) % IRRX_MODE_COUNT;
@@ -974,7 +1059,7 @@ void ui_run(Library *lib, volatile int *running)
             RemoteLayout *l = &s.layout;
             if (pressed & PSP_CTRL_CIRCLE) {
                 s.screen = SCREEN_REMOTES;
-                set_status(&s, C_FAINT, "Pick a remote.");
+                set_status(&s, C_FAINT, "");
             }
             if (pressed & PSP_CTRL_UP)    s.key_sel = layout_move(l, s.key_sel, 0, -1);
             if (pressed & PSP_CTRL_DOWN)  s.key_sel = layout_move(l, s.key_sel, 0, 1);
@@ -1002,6 +1087,11 @@ void ui_run(Library *lib, volatile int *running)
                 log_printf("pulse -> %s", irda_pulse_name(next));
             }
         }
+
+        /* Ease the carousel towards the selection. */
+        s.card_pos += (s.card_sel - s.card_pos) * 0.28f;
+        if (fabsf(s.card_sel - s.card_pos) < 0.005f)
+            s.card_pos = (float)s.card_sel;
 
         render(&s, lib);
         if (s.flash > 0)
