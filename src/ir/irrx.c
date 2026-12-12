@@ -232,6 +232,7 @@ int irrx_capture(IrRxMode mode, int baud, int duration_us, IrRxCapture *out)
     out->result = ret < 0 ? ret : 0;
     ir_capture_error_counts(g_events, out->count, out->errors);
     out->bursts = ir_capture_reconstruct(g_events, out->count, baud, 0, 0, &out->timing);
+    ir_capture_learn(g_events, out->count, baud, &out->timing, &out->decoded);
 
     log_printf("rx capture mode '%s' baud %d: result 0x%08X, %d events, %d bursts, "
                "errors FE %d PE %d BE %d OE %d, timer %d us vs systime %d us",
@@ -244,6 +245,10 @@ int irrx_capture(IrRxMode mode, int baud, int duration_us, IrRxCapture *out)
         len += snprintf(line + len, sizeof(line) - len, "%s%d", i ? " " : "", out->timing.us[i]);
     line[len] = '\0';
     log_printf("rx signal (%d durations): %s", out->timing.count, line);
+    if (out->decoded.protocol != PROTO_NONE)
+        log_printf("rx decoded: %s address 0x%X command 0x%X toggle %d",
+                   ir_protocol_info(out->decoded.protocol)->name, out->decoded.address,
+                   out->decoded.command, out->decoded.toggle);
     return out->result;
 }
 

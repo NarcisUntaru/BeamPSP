@@ -1,6 +1,7 @@
 #ifndef BEAMPSP_IR_CAPTURE_H
 #define BEAMPSP_IR_CAPTURE_H
 
+#include "decode.h"
 #include "timing.h"
 
 /*
@@ -39,6 +40,21 @@ int ir_capture_byte_us(int baud);
  */
 int ir_capture_reconstruct(const IrRxEvent *ev, int count, int baud,
                            int max_gap_us, int end_gap_us, IrTiming *out);
+
+/*
+ * Rebuild one signal starting at event *pos; it ends at a space longer
+ * than `end_gap_us` or at the end of the capture. Advances *pos to the
+ * next signal's first event and returns the number of bursts (marks).
+ */
+int ir_capture_signal(const IrRxEvent *ev, int count, int baud, int max_gap_us,
+                      int end_gap_us, int *pos, IrTiming *out);
+
+/*
+ * Pick the signal to learn: the first one a protocol decoder recognises
+ * (returns 1, `decoded` filled), else the first with at least 3 marks as a
+ * raw signal (returns 0, decoded->protocol = PROTO_NONE, out->count may be 0).
+ */
+int ir_capture_learn(const IrRxEvent *ev, int count, int baud, IrTiming *out, IrDecoded *decoded);
 
 /* Count events carrying each UART error flag (out[0..3] = FE, PE, BE, OE). */
 void ir_capture_error_counts(const IrRxEvent *ev, int count, int out[4]);

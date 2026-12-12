@@ -29,7 +29,8 @@ typedef struct {
     int errors[4];          /* FE, PE, BE, OE */
     int bursts;
     int result;             /* 0 or < 0 */
-    IrTiming timing;        /* first reconstructed signal */
+    IrTiming timing;        /* signal picked for learning (may be empty) */
+    IrDecoded decoded;      /* its protocol, PROTO_NONE if unknown */
     const IrRxEvent *events;
 } IrRxCapture;
 

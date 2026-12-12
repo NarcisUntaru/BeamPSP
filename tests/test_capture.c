@@ -4,6 +4,9 @@
 #include <string.h>
 
 #include "ir/capture.h"
+#include "ir/decode.h"
+#include "ir/encoders/nec.h"
+#include "ir/encoders/rc6.h"
 #include "ir/encoders/rc5.h"
 #include "ir/encoders/samsung.h"
 #include "ir/encoders/sony.h"
@@ -154,6 +157,177 @@ static void test_errors(void)
     CHECK(c[0] == 2 && c[1] == 0 && c[2] == 0 && c[3] == 1);
 }
 
+/* Receiver distortion: marks get `d` us longer, spaces `d` shorter. */
+static void distort(IrTiming *t, int d)
+{
+    for (int i = 0; i < t->count; i++)
+        t->us[i] += i % 2 == 0 ? d : -d;
+}
+
+/* Encode one signal of any protocol (address/command already in range). */
+static void encode(IrTiming *t, IrProtocol p, unsigned int a, unsigned int c, int toggle)
+{
+    switch (p) {
+    case PROTO_SAMSUNG32: samsung_encode(t, (unsigned char)a, (unsigned char)c); break;
+    case PROTO_NEC:       nec_encode(t, (unsigned char)a, (unsigned char)c); break;
+    case PROTO_NECX:      necx_encode(t, a, (unsigned char)c); break;
+    case PROTO_SONY12:    sony_encode(t, 12, a, (unsigned char)c); break;
+    case PROTO_SONY15:    sony_encode(t, 15, a, (unsigned char)c); break;
+    case PROTO_SONY20:    sony_encode(t, 20, a, (unsigned char)c); break;
+    case PROTO_RC5:       rc5_encode(t, (unsigned char)a, (unsigned char)c, toggle); break;
+    case PROTO_RC6:       rc6_encode(t, (unsigned char)a, (unsigned char)c, toggle); break;
+    default:              t->count = 0; break;
+    }
+}
+
+static int carrier_of(IrProtocol p)
+{
+    return p == PROTO_RC5 || p == PROTO_RC6 ? 36000 :
+           p == PROTO_SONY12 || p == PROTO_SONY15 || p == PROTO_SONY20 ? 40000 : 38000;
+}
+
+static int decodes_to(const IrTiming *t, IrProtocol p, unsigned int a, unsigned int c, int toggle)
+{
+    IrDecoded d;
+    if (!ir_decode(t, &d))
+        return 0;
+    int ok = d.protocol == p && d.address == a && d.command == c;
+    if (p == PROTO_RC5 || p == PROTO_RC6)
+        ok = ok && d.toggle == toggle;
+    if (!ok)
+        printf("  got %s 0x%X 0x%X t%d\n", ir_protocol_info(d.protocol)->name, d.address, d.command, d.toggle);
+    return ok;
+}
+
+static void test_decode_roundtrip(void)
+{
+    printf("decode round trip (all protocols, distortion -120..+150 us)\n");
+    static const IrProtocol protos[] = {
+        PROTO_SAMSUNG32, PROTO_NEC, PROTO_NECX, PROTO_SONY12, PROTO_SONY15,
+        PROTO_SONY20, PROTO_RC5, PROTO_RC6,
+    };
+    static const int dists[] = { 0, -120, 150 };
+    int failures = 0, total = 0;
+    for (size_t k = 0; k < sizeof(protos) / sizeof(protos[0]); k++) {
+        IrProtocol p = protos[k];
+        const IrProtocolInfo *info = ir_protocol_info(p);
+        unsigned int amax = info->max_address, cmax = info->max_command;
+        for (unsigned int a = 0; a <= amax; a += amax / 7 + 1) {
+            for (unsigned int c = 0; c <= cmax; c += cmax / 9 + 1) {
+                /* NECX: an address whose high byte is ~low would read back as NEC. */
+                if (p == PROTO_NECX && (unsigned char)~(a & 0xFF) == (a >> 8))
+                    continue;
+                for (int toggle = 0; toggle < 2; toggle++) {
+                    for (size_t di = 0; di < sizeof(dists) / sizeof(dists[0]); di++) {
+                        IrTiming t;
+                        encode(&t, p, a, c, toggle);
+                        distort(&t, dists[di]);
+                        total++;
+                        if (!decodes_to(&t, p, a, c, toggle)) {
+                            if (failures++ < 5)
+                                printf("  FAIL %s a 0x%X c 0x%X t%d d%d\n", info->name, a, c, toggle, dists[di]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    printf("  %d signals\n", total);
+    CHECK(failures == 0);
+}
+
+/* Encoder -> simulated UART receiver -> reconstruction -> decoder. */
+static void test_decode_through_capture(void)
+{
+    printf("decode through simulated capture\n");
+    static const struct { IrProtocol p; unsigned int a, c; } cases[] = {
+        { PROTO_SAMSUNG32, 0x07, 0x02 }, { PROTO_NEC, 0x04, 0x08 }, { PROTO_NECX, 0x1234, 0x56 },
+        { PROTO_SONY12, 1, 0x15 }, { PROTO_SONY15, 0x97, 0x2A }, { PROTO_SONY20, 0x1A3A, 0x7F },
+        { PROTO_RC5, 0x00, 0x0C }, { PROTO_RC5, 0x1F, 0x7F }, { PROTO_RC6, 0x00, 0x0C },
+        { PROTO_RC6, 0xFF, 0xA5 },
+    };
+    static const int bauds[] = { 115200, 230400, 460800 };
+    for (size_t b = 0; b < sizeof(bauds) / sizeof(bauds[0]); b++) {
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            IrTiming sig, out;
+            encode(&sig, cases[i].p, cases[i].a, cases[i].c, 1);
+            int n = simulate(&sig, carrier_of(cases[i].p), bauds[b], 1000, 20, (unsigned int)i);
+            ir_capture_reconstruct(g_ev, n, bauds[b], 0, 0, &out);
+            int ok = decodes_to(&out, cases[i].p, cases[i].a, cases[i].c, 1);
+            if (!ok)
+                printf("  FAIL %s @ %d\n", ir_protocol_info(cases[i].p)->name, bauds[b]);
+            CHECK(ok);
+        }
+    }
+}
+
+static void test_decode_rejects(void)
+{
+    printf("decode rejects\n");
+    IrTiming t;
+    IrDecoded d;
+    nec_encode_repeat(&t);
+    CHECK(!ir_decode(&t, &d) && d.protocol == PROTO_NONE);
+
+    ir_timing_clear(&t);
+    CHECK(!ir_decode(&t, &d));
+
+    /* Samsung with a broken command checksum. */
+    samsung_encode(&t, 0x07, 0x02);
+    t.us[2 + 24 * 2 + 1] = t.us[2 + 24 * 2 + 1] > 1000 ? 560 : 1690;
+    CHECK(!ir_decode(&t, &d));
+
+    /* Truncated frames. */
+    samsung_encode(&t, 0x07, 0x02);
+    t.count = 40;
+    CHECK(!ir_decode(&t, &d));
+    sony_encode(&t, 12, 1, 0x15);
+    t.count -= 2;
+    CHECK(!ir_decode(&t, &d));
+
+    /* Arbitrary raw pattern. */
+    ir_timing_clear(&t);
+    for (int i = 0; i < 31; i++)
+        ir_timing_add(&t, i % 2 == 0, 300 + 137 * (i % 5));
+    CHECK(!ir_decode(&t, &d));
+}
+
+/* Glitch, then a Samsung frame, then a repeat: learn picks the frame. */
+static void test_learn_pick(void)
+{
+    printf("learn picks the decodable frame\n");
+    static IrRxEvent ev[MAX_EVENTS];
+    IrTiming sig, out;
+    IrDecoded d;
+    int n = 0;
+    ev[n].t_us = 100; ev[n++].data = 0;
+    ev[n].t_us = 180; ev[n++].data = 0;
+    samsung_encode(&sig, 0x07, 0x02);
+    for (int rep = 0; rep < 2; rep++) {
+        int m = simulate(&sig, 38000, 115200, 50000 + (unsigned int)rep * 108000, 0, 3);
+        memcpy(ev + n, g_ev, sizeof(IrRxEvent) * (size_t)m);
+        n += m;
+    }
+    CHECK(ir_capture_learn(ev, n, 115200, &out, &d) == 1);
+    CHECK(d.protocol == PROTO_SAMSUNG32 && d.address == 0x07 && d.command == 0x02);
+    CHECK(out.count == sig.count);
+
+    /* Unknown pattern: kept as raw, glitch skipped. */
+    ir_timing_clear(&sig);
+    for (int i = 0; i < 15; i++)
+        ir_timing_add(&sig, i % 2 == 0, 700 + 300 * (i % 3));
+    n = 0;
+    ev[n].t_us = 100; ev[n++].data = 0;
+    int m = simulate(&sig, 38000, 115200, 30000, 0, 3);
+    memcpy(ev + n, g_ev, sizeof(IrRxEvent) * (size_t)m);
+    n += m;
+    CHECK(ir_capture_learn(ev, n, 115200, &out, &d) == 0);
+    CHECK(d.protocol == PROTO_NONE);
+    CHECK(matches(&out, &sig, 70));
+
+    CHECK(ir_capture_learn(ev, 0, 115200, &out, &d) == 0 && out.count == 0);
+}
+
 int main(void)
 {
     test_byte_us();
@@ -166,6 +340,10 @@ int main(void)
     test_rc5();
     test_end_gap();
     test_errors();
+    test_decode_roundtrip();
+    test_decode_through_capture();
+    test_decode_rejects();
+    test_learn_pick();
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

@@ -22,6 +22,21 @@ if [ -f "$DEST/log.txt" ]; then
     cat build/last_log.txt
     echo "----------------------------------------------"
 fi
+
+# Learn mode output: move captures to build/captures/<time>/, copy learned.txt
+# (it stays on the card, it is the user's remote).
+captures=("$DEST"/capture_*.bin)
+if [ -e "${captures[0]}" ]; then
+    CAP_DIR="build/captures/$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$CAP_DIR"
+    mv "${captures[@]}" "$CAP_DIR/"
+    echo "Moved ${#captures[@]} capture(s) to $CAP_DIR"
+fi
+if [ -f "$DEST/remotes/learned.txt" ]; then
+    cp "$DEST/remotes/learned.txt" build/learned.txt
+    echo "Copied learned.txt to build/learned.txt"
+fi
+
 cp -X build/EBOOT.PBP "$DEST/EBOOT.PBP"
 
 # Remote files from the repo. Same-name files on the card are overwritten;

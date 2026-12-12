@@ -1,6 +1,7 @@
 #include "ui.h"
 #include "../ir/irda.h"
 #include "../ir/irrx.h"
+#include "../storage/learned.h"
 #include "../ir/sender.h"
 #include "../util/log.h"
 #include "../version.h"
@@ -213,10 +214,24 @@ static void draw_learn(const UiState *s)
     printf("errors FE %d PE %d BE %d OE %d   polls %d\n",
            c->errors[0], c->errors[1], c->errors[2], c->errors[3], c->polls);
     printf("timer %d us / systime %d us\n", c->timer_us, c->systime_us);
-    printf("first signal: %d durations (mark space ...)\n", c->timing.count);
-    for (int i = 0; i < c->timing.count && i < 88; i++)
+    if (c->decoded.protocol != PROTO_NONE) {
+        pspDebugScreenSetTextColor(COLOR_OK);
+        printf("Decoded: %s  address 0x%02X  command 0x%02X\n",
+               ir_protocol_info(c->decoded.protocol)->name, c->decoded.address, c->decoded.command);
+    } else if (c->timing.count > 0) {
+        pspDebugScreenSetTextColor(COLOR_SELECTED);
+        printf("Unknown protocol: can be saved as raw (38 kHz)\n");
+    } else {
+        pspDebugScreenSetTextColor(COLOR_ERROR);
+        printf("No signal found\n");
+    }
+    pspDebugScreenSetTextColor(COLOR_TEXT);
+    printf("signal: %d durations (mark space ...)\n", c->timing.count);
+    for (int i = 0; i < c->timing.count && i < 77; i++)
         printf("%6d%s", c->timing.us[i], i % 11 == 10 ? "\n" : "");
-    draw_footer(s, "CROSS capture   SQUARE mode   SELECT baud   CIRCLE back");
+    draw_footer(s, c->timing.count > 0
+                ? "CROSS capture  TRIANGLE save  SQUARE mode  SELECT baud  CIRCLE back"
+                : "CROSS capture   SQUARE mode   SELECT baud   CIRCLE back");
 }
 
 static void learn_capture(UiState *s)
@@ -241,6 +256,24 @@ static void learn_capture(UiState *s)
         snprintf(msg, sizeof(msg), "Saved capture_%02d.bin%s", s->learn_number,
                  saved < 0 ? " FAILED" : "");
         set_status(s, s->capture.count ? COLOR_OK : COLOR_DIM, msg);
+    }
+}
+
+/* Append the last capture to remotes/learned.txt and rescan the list. */
+static void learn_save(UiState *s, Library *lib)
+{
+    char path[LIBRARY_PATH_MAX + 32], name[REMOTE_NAME_MAX], msg[96];
+    snprintf(path, sizeof(path), "%s/" LEARNED_FILE_NAME, lib->dir);
+    int ret = learned_append(path, &s->capture.decoded, &s->capture.timing, name, sizeof(name));
+    log_printf("learn save to %s: %d (%s)", path, ret, ret == 0 ? name : "-");
+    if (ret == 0) {
+        snprintf(msg, sizeof(msg), "Saved as '%s' in remotes/" LEARNED_FILE_NAME, name);
+        set_status(s, COLOR_OK, msg);
+        library_scan(lib, lib->dir);
+        s->remote_sel = s->remote_top = 0;
+    } else {
+        set_status(s, COLOR_ERROR, ret == -2 ? "learned.txt is full (64 buttons)"
+                                 : ret == -3 ? "Nothing to save" : "Could not write learned.txt");
     }
 }
 
@@ -329,6 +362,10 @@ void ui_run(Library *lib, volatile int *running)
             if (pressed & PSP_CTRL_SQUARE) { s.learn_mode = (s.learn_mode + 1) % IRRX_MODE_COUNT; dirty = 1; }
             if (pressed & PSP_CTRL_SELECT) { s.learn_baud = (s.learn_baud + 1) % irrx_baud_count(); dirty = 1; }
             if (pressed & PSP_CTRL_CROSS)  { learn_capture(&s); in.old = 0xFFFFFFFF; dirty = 1; }
+            if ((pressed & PSP_CTRL_TRIANGLE) && s.learn_number > 0 && s.capture.timing.count > 0) {
+                learn_save(&s, lib);
+                dirty = 1;
+            }
         } else {
             int n = s.remote.button_count;
             if (pressed & PSP_CTRL_CIRCLE) {

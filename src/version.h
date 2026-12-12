@@ -1,8 +1,8 @@
 #ifndef BEAMPSP_VERSION_H
 #define BEAMPSP_VERSION_H
 
-#define BEAMPSP_VERSION       "v0.15"
+#define BEAMPSP_VERSION       "v0.16"
 #define BEAMPSP_VERSION_MAJOR 0
-#define BEAMPSP_VERSION_MINOR 15
+#define BEAMPSP_VERSION_MINOR 16
 
 #endif

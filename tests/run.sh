@@ -13,10 +13,15 @@ cc "${CFLAGS[@]}" -o "$OUT/test_encoders" \
     tests/test_encoders.c src/ir/encode.c src/ir/encoders/*.c src/ir/modulator.c \
     src/storage/remote.c src/ir/protocol.c
 cc "${CFLAGS[@]}" -o "$OUT/test_capture" \
-    tests/test_capture.c src/ir/capture.c src/ir/encoders/*.c
+    tests/test_capture.c src/ir/capture.c src/ir/decode.c src/ir/protocol.c src/ir/encoders/*.c
+cc "${CFLAGS[@]}" -o "$OUT/test_learned" \
+    tests/test_learned.c src/storage/learned.c src/storage/remote.c src/ir/protocol.c \
+    src/ir/encode.c src/ir/encoders/*.c
 
 echo "== test_beamconv (python)"
 python3 -I tests/test_beamconv.py 2>&1 | tail -1
+echo "== test_capanalyze (python)"
+python3 -I tests/test_capanalyze.py 2>&1 | tail -1
 
 # Convert the import fixtures, then the C parser must accept every result.
 IMPORT="$OUT/import"
@@ -32,3 +37,5 @@ echo "== test_encoders"
 "$OUT/test_encoders"
 echo "== test_capture"
 "$OUT/test_capture"
+echo "== test_learned"
+"$OUT/test_learned" "$OUT/learned_test.txt"

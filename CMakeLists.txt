@@ -12,6 +12,7 @@ add_executable(BeamPSP
     src/ir/sender.c
     src/ir/encode.c
     src/ir/capture.c
+    src/ir/decode.c
     src/ir/irrx.c
     src/ir/encoders/nec.c
     src/ir/encoders/rc5.c
@@ -20,6 +21,7 @@ add_executable(BeamPSP
     src/ir/encoders/sony.c
     src/storage/remote.c
     src/storage/library.c
+    src/storage/learned.c
     src/ui/ui.c
     src/util/log.c
     src/diag/kmod.c
